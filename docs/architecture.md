@@ -149,7 +149,7 @@ The file format is described in [format.md](format.md).
 | `POST /api/training/orders` · `DELETE /api/training/orders/{id}` | a market or limit order, long or short, with a take profit and stop loss; a resting order cancelled |
 | `PATCH /api/training/positions/{symbol}` · `POST /api/training/positions/{symbol}/close` · `POST /api/training/positions/{symbol}/reverse` · `PUT /api/training/leverage/{symbol}` · `POST /api/training/reset` | a position's take profit and stop loss; closed at the market, all or part; turned the other way at the market, as much against it, with no take profit or stop loss; a coin's leverage while it has no position or order; a new run at 100,000 |
 | `GET /api/history` | archived markets and what each base covers |
-| `GET POST DELETE /api/drawings?market=&timeframe=` | list, create, clear — every timeframe of the market; `timeframe` records where it was drawn |
+| `GET POST DELETE /api/drawings?market=&timeframe=&chart=&layout=&panel=` | list, create, clear — one chart panel's drawings on a market, on every timeframe of it; `timeframe` records where it was drawn. Drawings from before panels kept their own show in every panel until the first list from a panel of the saved layout takes them |
 | `PATCH DELETE /api/drawings/{id}` | move, relabel or restyle one drawing; remove it |
 | `GET /api/liquidations/{ticker}/live` | every exchange's liquidations of a followed ticker as they happen, as server-sent events |
 | `GET /api/flow?coin=` · `GET /api/flow/minutes?market=` · `PUT /api/flow/{market}` | one coin's flow on every market it is followed on, the coins followed, and this reader's crossings; the minutes a chart marks; the threshold and whether to be told |
@@ -169,7 +169,7 @@ Drawings and workspaces are scoped by the `x-tradoor-owner` header, the browser'
 
 | Table | |
 |---|---|
-| `drawing` | hand-drawn markup per browser id (`x-tradoor-owner`) and market, shown on every timeframe; points as `[{time, price}]`, `style` a flat object of settings |
+| `drawing` | hand-drawn markup per browser id (`x-tradoor-owner`), layout, chart panel and market, shown on every timeframe of that panel only; points as `[{time, price}]`, `style` a flat object of settings |
 | `open_interest` | each venue's open interest in coins, a row a minute (backfilled at five minutes where the exchange keeps history), kept 35 days |
 | `alert`, `alert_log` | price alerts per browser id, and each trigger (the last 500); the server follows the active ones' markets and fires them |
 | `signal_scan`, `signal`, `signal_setup`, `signal_watch`, `signal_backtest_run`, `signal_backtest`, `signal_touch_backtest` | each screener scan, every pattern found (kept with the last scan that saw it, for ninety days, with how it played out), who is told when one turns, and the latest replay of the rules over the history |
