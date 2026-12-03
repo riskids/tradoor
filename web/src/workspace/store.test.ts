@@ -129,3 +129,25 @@ Deno.test('a chart linked with the second watchlist walks that one, before and a
     globalThis.setTimeout = timeout;
   }
 });
+
+import { activate } from './model.ts';
+import { focusPanel, targetChart } from './store.ts';
+
+Deno.test('a chart left behind another tab is not the one a watchlist drives', () => {
+  const [a, b] = Object.values(doc.panels).filter((p) => p.type === 'chart');
+  const tabs = tabsOf(doc.root, b!.id)!;
+  const other = tabs.panels.find((id) => id !== b!.id);
+  assert(a && b && other, 'the default layout keeps its second chart in a group with another panel');
+  const timeout = globalThis.setTimeout;
+  globalThis.setTimeout = (() => 0) as unknown as typeof setTimeout;
+  try {
+    focusPanel(b.id);
+    assertEquals(targetChart(true)?.id, b.id, 'the chart last used, while it shows');
+    update((d) => activate(d, tabs.id, other));
+    assertEquals(targetChart(true)?.id, a.id, 'the chart on screen once that one is hidden');
+    update((d) => activate(d, tabs.id, b.id));
+    assertEquals(targetChart(true)?.id, b.id, 'and the one last used again when it is back');
+  } finally {
+    globalThis.setTimeout = timeout;
+  }
+});

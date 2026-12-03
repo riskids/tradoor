@@ -1,6 +1,6 @@
 /**
  * Markets worth a glance: last price, the day's change and volume, streamed.
- * Clicking a row drives the linked group, or the last chart used. The list never
+ * Clicking a row drives the chart in use: the one last used that is on screen. The list never
  * reorders itself — knowing where each symbol sits is the point of a fixed
  * column — but it can be split into sections, flagged and dragged into order.
  *
@@ -9,7 +9,7 @@
  */
 import { batch, createEffect, createSignal, For, onCleanup, Show } from 'solid-js';
 import { createStore } from 'solid-js/store';
-import { setOverlay } from '../app/ui';
+import { mobile, setOverlay } from '../app/ui';
 import { call } from '../engine/client';
 import { dayOf, watchDay, type Day } from '../lib/day-feed';
 import { catalog, type Catalog } from '../lib/api';
@@ -100,12 +100,15 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
     subs.clear();
   });
 
+  /** The chart a click lands on: the one in use that is on screen. A phone shows one chart whatever the tabs say, the last one used. */
+  const liveChart = () => targetChart(!mobile());
+
   /** A market under the pointer is fetched before it is clicked. */
   let hoverTimer: ReturnType<typeof setTimeout> | undefined;
   const asked = new Set<string>();
   const warm = (market: string) => {
     clearTimeout(hoverTimer);
-    const chart = targetChart();
+    const chart = liveChart();
     if (!chart || asked.has(market)) return;
     hoverTimer = setTimeout(() => {
       asked.add(market);
@@ -116,12 +119,13 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
 
   // A row drives the last chart used, and that chart alone.
   const current = (): string | null => {
-    const chart = targetChart();
+    const chart = liveChart();
     return chart ? marketOf(chart) : null;
   };
 
+  /** One target a click: the chart in use, alone; it leaves its link group, which keeps its market. */
   const open = (market: string) => {
-    const chart = targetChart();
+    const chart = liveChart();
     if (chart) setPanelMarket(chart.id, market, true);
   };
 

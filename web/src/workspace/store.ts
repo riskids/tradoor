@@ -69,14 +69,19 @@ export function focusedPanel(): Panel | null {
   return (id && doc.panels[id]) || null;
 }
 
-/** The chart a watchlist that is not linked should drive: the last one used. */
-export function targetChart(): ChartPanelState | null {
+/**
+ * The chart to act on when none is named: the last one used. `live` is a
+ * watchlist's click, which must land where it can be seen: a chart behind
+ * another tab draws nothing, so the first on screen stands in for it.
+ */
+export function targetChart(live = false): ChartPanelState | null {
+  const shown = (p: Panel) => tabsOf(doc.root, p.id)?.active === p.id;
   const id = lastChart();
   const last = id ? doc.panels[id] : undefined;
-  if (last?.type === 'chart') return last;
+  if (last?.type === 'chart' && (!live || shown(last))) return last;
   const charts = Object.values(doc.panels).filter((p): p is ChartPanelState => p.type === 'chart');
   // Before one is used, the first on screen: a chart behind another tab has drawn nothing, not even a price.
-  return charts.find((p) => tabsOf(doc.root, p.id)?.active === p.id) ?? charts[0] ?? null;
+  return charts.find(shown) ?? charts[0] ?? null;
 }
 
 /**

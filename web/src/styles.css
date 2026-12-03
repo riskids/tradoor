@@ -137,6 +137,10 @@ button:has(> svg) > span, .venue-name, .sig-score .div { text-box: trim-both cap
 .tabs.sidebar .tabstrip { flex-basis: 30px; height: 30px; opacity: 1; border-bottom: 1px solid var(--border); }
 .sidetitle { align-self: center; padding: 0 10px; font-size: 12px; font-weight: 600; color: var(--text); white-space: nowrap; }
 .siderail { display: flex; flex-direction: column; align-items: center; flex: 0 0 40px; gap: 2px; padding: 6px 0; border-left: 1px solid var(--border); background: var(--surface-2); }
+/* The rail runs the group's whole height, beside the title: the body's own box steps aside and all three sit on one grid. */
+.tabs.sidebar { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 40px; }
+.tabs.sidebar > .tabsbody { display: contents; }
+.tabs.sidebar .siderail { grid-area: 1 / 2 / 3 / 3; }
 .sidebtn { position: relative; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 6px; color: var(--muted); }
 .sidebtn:hover { color: var(--text); background: var(--surface-3); }
 .sidebtn.active { color: var(--text); background: var(--surface-3); }
@@ -145,7 +149,6 @@ button:has(> svg) > span, .venue-name, .sig-score .div { text-box: trim-both cap
    neighbours (a row split); stacked in a column the body empties and the
    cell keeps its height — fold the column's own cell when that is wanted. */
 .tabs.shut > .tabstrip, .tabs.shut .panelbody { display: none; }
-.tabs.shut > .tabsbody { justify-content: flex-end; }
 .split.row > .cell:has(> .tabs.shut) { flex: 0 0 40px !important; }
 .split.row > .gutter:has(+ .cell > .tabs.shut), .split.row > .cell:has(> .tabs.shut) + .gutter { pointer-events: none; }
 .panelbody { position: relative; display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
