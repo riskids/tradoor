@@ -131,7 +131,8 @@ function commands(): Command[] {
 
 /**
  * Up and Down walk a watchlist, switching the chart to the next market in it:
- * the focused watchlist, else the first one showing.
+ * the focused watchlist, else the one linked with this panel, else any. The
+ * market is that chart's alone; the list walked stays the same one.
  */
 function stepWatchlist(panel: Panel, step: number): boolean {
   const list = watchlistFor(panel);

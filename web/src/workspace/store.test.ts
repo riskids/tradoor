@@ -99,3 +99,33 @@ Deno.test('the watchlist the arrow keys walk stays the same one after a step tak
     globalThis.setTimeout = timeout;
   }
 });
+
+import { validate } from './model.ts';
+import { setPanelLink } from './store.ts';
+
+Deno.test('a chart linked with the second watchlist walks that one, before and after a ticker of its own', () => {
+  const chart = Object.values(doc.panels).find((p) => p.type === 'chart');
+  const first = Object.values(doc.panels).find((p) => p.type === 'watchlist');
+  assert(chart && first);
+  const timeout = globalThis.setTimeout;
+  globalThis.setTimeout = (() => 0) as unknown as typeof setTimeout;
+  try {
+    const second = newPanel('watchlist', { link: 'red' });
+    update((d) => addPanel(d, second, tabsOf(d.root, first.id)!.id, 'bottom'));
+    setPanelLink(chart.id, 'red');
+    assertEquals(watchlistFor(doc.panels[chart.id]!)?.id, second.id, 'by its link, not the first list');
+    for (const market of ['binance-perp:ETHUSDT', 'binance-perp:SOLUSDT']) {
+      setPanelMarket(chart.id, market, true);
+      assertEquals([doc.panels[chart.id]!.link, watchlistFor(doc.panels[chart.id]!)?.id], [null, second.id]);
+    }
+    assertEquals(doc.links.red.market === 'binance-perp:SOLUSDT', false, 'the group keeps its market');
+    // Saved and read back, it still walks that list.
+    const read = validate(JSON.parse(JSON.stringify(doc)))!;
+    assertEquals(read.panels[chart.id]!.walks, second.id);
+    // A link chosen by hand decides again.
+    setPanelLink(chart.id, first.link);
+    assertEquals(watchlistFor(doc.panels[chart.id]!)?.id, first.id);
+  } finally {
+    globalThis.setTimeout = timeout;
+  }
+});

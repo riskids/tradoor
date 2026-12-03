@@ -81,13 +81,13 @@ export function targetChart(): ChartPanelState | null {
 
 /**
  * The watchlist Up and Down walk from `panel`: itself when it is one, else the
- * first showing. Never chosen by link: a ticker stepped to takes its chart out
- * of its group, and the next press must walk the same list.
+ * one linked with it, else the one it walked before a ticker of its own took
+ * it out of its group (`walks`), else one that is not linked, else any.
  */
 export function watchlistFor(panel: Panel): WatchlistPanelState | null {
   if (panel.type === 'watchlist') return panel;
   const lists = Object.values(doc.panels).filter((p): p is WatchlistPanelState => p.type === 'watchlist' && p.markets.length > 0);
-  return lists.find((w) => tabsOf(doc.root, w.id)?.active === w.id) ?? lists[0] ?? null;
+  return lists.find((w) => panel.link && w.link === panel.link) ?? lists.find((w) => w.id === panel.walks) ?? lists.find((w) => !w.link) ?? lists[0] ?? null;
 }
 
 export const marketOf = (p: Panel): string => (p.link ? doc.links[p.link].market : p.market);
@@ -169,7 +169,10 @@ export function setPanelMarket(id: string, market: string, alone = false): void 
     return;
   }
   if (!p || marketOf(p) === market) return;
+  // Asked while the panel is still linked: leaving must not change the list it walks.
+  const list = alone && p.link ? watchlistFor(p) : null;
   batch(() => {
+    if (list) setDoc('panels', id, 'walks', list.id);
     if (alone) setDoc('panels', id, 'link', null);
     else if (p.link) setDoc('links', p.link, 'market', market);
     setDoc('panels', id, 'market', market);
@@ -200,7 +203,9 @@ export function toggleFavoriteTimeframe(timeframe: string): void {
 export function setPanelLink(id: string, color: LinkColor | null): void {
   const p = doc.panels[id];
   if (!p) return;
+  // A link chosen by hand decides the list again.
   batch(() => {
+    setDoc('panels', id, 'walks', undefined);
     if (color) setDoc('panels', id, 'market', doc.links[color].market);
     else if (p.link) setDoc('panels', id, 'market', doc.links[p.link].market);
     setDoc('panels', id, 'link', color);

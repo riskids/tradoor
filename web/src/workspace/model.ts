@@ -65,6 +65,8 @@ interface PanelBase {
   link: LinkColor | null;
   market: string;
   timeframe: string;
+  /** The watchlist Up and Down walked while this panel was linked, kept when a ticker of its own takes it out of the group. */
+  walks?: string;
 }
 
 export interface ChartPanelState extends PanelBase {
@@ -320,6 +322,7 @@ function readPanel(id: string, raw: unknown): Panel | null {
     timeframe: isTimeframe(raw.timeframe) ? raw.timeframe : DEFAULT_TIMEFRAME,
   });
   p.id = id;
+  if (typeof raw.walks === 'string' && raw.walks.length <= 40) p.walks = raw.walks;
   if (p.type === 'chart') {
     p.studies = str(raw.studies, p.studies);
     p.hidden = str(raw.hidden, '');
