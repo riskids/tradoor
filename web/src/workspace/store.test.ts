@@ -61,3 +61,18 @@ Deno.test('a timeframe is set on one panel alone, though its link group still sh
     globalThis.setTimeout = timeout;
   }
 });
+
+Deno.test('a ticker chosen for one panel is that panel’s alone: it leaves the group, which keeps its market', () => {
+  const [a, b] = Object.values(doc.panels).filter((p) => p.type === 'chart');
+  assert(a && b && a.link && a.link === b.link, 'both charts start in one group');
+  const before = marketOf(b);
+  const next = before === 'binance-perp:SOLUSDT' ? 'binance-perp:BTCUSDT' : 'binance-perp:SOLUSDT';
+  const timeout = globalThis.setTimeout;
+  globalThis.setTimeout = (() => 0) as unknown as typeof setTimeout;
+  try {
+    setPanelMarket(a.id, next, true);
+    assertEquals([marketOf(a), a.link, marketOf(b)], [next, null, before]);
+  } finally {
+    globalThis.setTimeout = timeout;
+  }
+});

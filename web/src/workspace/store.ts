@@ -150,7 +150,8 @@ export function patchPanel(id: string, patch: Partial<Omit<ChartPanelState, 'id'
   touched();
 }
 
-export function setPanelMarket(id: string, market: string): void {
+/** `alone`: a ticker chosen for one panel is that panel's only — it leaves its link group, which keeps its market. */
+export function setPanelMarket(id: string, market: string, alone = false): void {
   const p = doc.panels[id];
   if (!p && detached[id]) {
     if (detached[id].market !== market) setDetached(id, 'market', market);
@@ -158,7 +159,8 @@ export function setPanelMarket(id: string, market: string): void {
   }
   if (!p || marketOf(p) === market) return;
   batch(() => {
-    if (p.link) setDoc('links', p.link, 'market', market);
+    if (alone) setDoc('panels', id, 'link', null);
+    else if (p.link) setDoc('links', p.link, 'market', market);
     setDoc('panels', id, 'market', market);
   });
   touched();
@@ -192,12 +194,6 @@ export function setPanelLink(id: string, color: LinkColor | null): void {
     else if (p.link) setDoc('panels', id, 'market', doc.links[p.link].market);
     setDoc('panels', id, 'link', color);
   });
-  touched();
-}
-
-export function setLinkMarket(color: LinkColor, market: string): void {
-  if (doc.links[color].market === market) return;
-  setDoc('links', color, 'market', market);
   touched();
 }
 
