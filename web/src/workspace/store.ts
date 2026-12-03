@@ -11,7 +11,7 @@ import { activeLayoutId, DEFAULT_LAYOUT, layoutIdFor, layoutSummary, localKeyFor
 import { identity } from '../lib/owner';
 import { readJson, readPref, writePref } from '../lib/prefs';
 import { toast } from '../lib/toasts';
-import { defaultWorkspace, tabsOf, validate, type ChartPanelState, type LinkColor, type Panel, type WorkspaceDoc } from './model';
+import { defaultWorkspace, tabsOf, validate, type ChartPanelState, type LinkColor, type Panel, type WatchlistPanelState, type WorkspaceDoc } from './model';
 import { TIMEFRAMES } from '../lib/timeframes';
 
 export type { LayoutMeta };
@@ -82,6 +82,17 @@ export function targetChart(live = false): ChartPanelState | null {
   const charts = Object.values(doc.panels).filter((p): p is ChartPanelState => p.type === 'chart');
   // Before one is used, the first on screen: a chart behind another tab has drawn nothing, not even a price.
   return charts.find(shown) ?? charts[0] ?? null;
+}
+
+/**
+ * The watchlist Up and Down walk from `panel`: itself when it is one, else the
+ * one linked with it, else the one it walked before a ticker of its own took
+ * it out of its group (`walks`), else one that is not linked, else any.
+ */
+export function watchlistFor(panel: Panel): WatchlistPanelState | null {
+  if (panel.type === 'watchlist') return panel;
+  const lists = Object.values(doc.panels).filter((p): p is WatchlistPanelState => p.type === 'watchlist' && p.markets.length > 0);
+  return lists.find((w) => panel.link && w.link === panel.link) ?? lists.find((w) => w.id === panel.walks) ?? lists.find((w) => !w.link) ?? lists[0] ?? null;
 }
 
 export const marketOf = (p: Panel): string => (p.link ? doc.links[p.link].market : p.market);
@@ -155,15 +166,20 @@ export function patchPanel(id: string, patch: Partial<Omit<ChartPanelState, 'id'
   touched();
 }
 
-export function setPanelMarket(id: string, market: string): void {
+/** `alone`: a ticker chosen for one panel is that panel's only — it leaves its link group, which keeps its market. */
+export function setPanelMarket(id: string, market: string, alone = false): void {
   const p = doc.panels[id];
   if (!p && detached[id]) {
     if (detached[id].market !== market) setDetached(id, 'market', market);
     return;
   }
   if (!p || marketOf(p) === market) return;
+  // Asked while the panel is still linked: leaving must not change the list it walks.
+  const list = alone && p.link ? watchlistFor(p) : null;
   batch(() => {
-    if (p.link) setDoc('links', p.link, 'market', market);
+    if (list) setDoc('panels', id, 'walks', list.id);
+    if (alone) setDoc('panels', id, 'link', null);
+    else if (p.link) setDoc('links', p.link, 'market', market);
     setDoc('panels', id, 'market', market);
   });
   touched();
@@ -192,17 +208,13 @@ export function toggleFavoriteTimeframe(timeframe: string): void {
 export function setPanelLink(id: string, color: LinkColor | null): void {
   const p = doc.panels[id];
   if (!p) return;
+  // A link chosen by hand decides the list again.
   batch(() => {
+    setDoc('panels', id, 'walks', undefined);
     if (color) setDoc('panels', id, 'market', doc.links[color].market);
     else if (p.link) setDoc('panels', id, 'market', doc.links[p.link].market);
     setDoc('panels', id, 'link', color);
   });
-  touched();
-}
-
-export function setLinkMarket(color: LinkColor, market: string): void {
-  if (doc.links[color].market === market) return;
-  setDoc('links', color, 'market', market);
   touched();
 }
 

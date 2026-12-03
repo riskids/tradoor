@@ -20,7 +20,7 @@ import { takeNotice } from '../lib/owner';
 import { insertMarket, isSection, visible } from '../lib/watchlist';
 import { Layout, panelTitle } from '../workspace/Layout';
 import { ChartPanel } from '../panels/ChartPanel';
-import { addPanel, LINK_COLORS, newPanel, PANEL_TITLE, PANEL_TYPES, removePanel, tabsOf, TPO_SPLITS, type ChartPanelState, type DropZone, type Panel, type PanelType, type WatchlistPanelState } from '../workspace/model';
+import { addPanel, LINK_COLORS, newPanel, PANEL_TITLE, PANEL_TYPES, removePanel, tabsOf, TPO_SPLITS, type ChartPanelState, type DropZone, type Panel, type PanelType } from '../workspace/model';
 import {
   detached,
   doc,
@@ -33,12 +33,12 @@ import {
   saveState,
   setPanelLink,
   setPanelMarket,
-  setLinkMarket,
   setPanelTimeframe,
   syncWithServer,
   targetChart,
   timeframeOf,
   update,
+  watchlistFor,
 } from '../workspace/store';
 import { CAPTURE_KEY, chartControllers, closeOverlay, isTypingTarget, journalOpen, MAGNET_KEY, mobileMenu, overlay, panelSteps, setJournalOpen, setMagnetHeld, setOverlay, setTrainingOpen, toggleMagnet, TOOL_KEYS, TRAINING_CHART, trainingOpen } from './ui';
 
@@ -74,7 +74,7 @@ function pickMarket(panelId: string | null, market: string, at?: number): void {
     if (at !== undefined) patchPanel(panel.id, { markets: insertMarket(panel.markets, market, at) });
     else if (!panel.markets.includes(market)) patchPanel(panel.id, { markets: [...panel.markets, market] });
   } else {
-    setPanelMarket(panel.id, market);
+    setPanelMarket(panel.id, market, true);
   }
 }
 
@@ -131,22 +131,22 @@ function commands(): Command[] {
 
 /**
  * Up and Down walk a watchlist, switching the chart to the next market in it:
- * the focused watchlist, else the one linked with this panel, else any.
+ * the focused watchlist, else the one linked with this panel, else any. The
+ * market is that chart's alone; the list walked stays the same one.
  */
 function stepWatchlist(panel: Panel, step: number): boolean {
-  const lists = Object.values(doc.panels).filter((p): p is WatchlistPanelState => p.type === 'watchlist' && p.markets.length > 0);
-  const list = panel.type === 'watchlist' ? panel : (lists.find((w) => panel.link && w.link === panel.link) ?? lists.find((w) => !w.link) ?? lists[0]);
+  const list = watchlistFor(panel);
   if (!list || list.markets.length === 0) return false;
-  // What the list drives: its link, the panel asked from, or the last chart.
+  // What the list drives: the panel asked from, or the last chart.
   const target = panel.type === 'watchlist' ? targetChart() : panel;
-  const current = list.link ? doc.links[list.link].market : target ? marketOf(target) : null;
+  if (!target) return false;
+  const current = marketOf(target);
   // Markets as shown: not section headers, nor what a folded section hides.
   const rows = visible(list.markets, list.collapsed).map((i) => list.markets[i]!).filter((m) => !isSection(m));
   if (rows.length === 0) return false;
-  const at = current ? rows.indexOf(current) : -1;
+  const at = rows.indexOf(current);
   const next = rows[at === -1 ? (step > 0 ? 0 : rows.length - 1) : (at + step + rows.length) % rows.length]!;
-  if (panel.type === 'watchlist' && list.link) setLinkMarket(list.link, next);
-  else if (target) setPanelMarket(target.id, next);
+  setPanelMarket(target.id, next, true);
   return true;
 }
 

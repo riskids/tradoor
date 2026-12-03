@@ -20,7 +20,7 @@ import { ExchangeLogo, exchangeOfVenue, kindLabel } from '../lib/exchanges';
 import { parseMarket, symbolOf, venueLabel } from '../lib/markets';
 import { blockOf, FLAG_COLORS, FLAGS, freshName, isSection, move, SECTION_NAME_MAX, sectionEnd, sectionName, sectionStops, visible } from '../lib/watchlist';
 import type { WatchlistPanelState } from '../workspace/model';
-import { doc, marketOf, patchPanel, setLinkMarket, setPanelMarket, targetChart, timeframeOf } from '../workspace/store';
+import { doc, marketOf, patchPanel, setPanelMarket, targetChart, timeframeOf } from '../workspace/store';
 
 interface Row {
   last: number;
@@ -117,17 +117,16 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
   };
   onCleanup(() => clearTimeout(hoverTimer));
 
+  // A row drives the last chart used, and that chart alone.
   const current = (): string | null => {
     const chart = liveChart();
-    if (chart) return marketOf(chart);
-    return props.panel.link ? doc.links[props.panel.link].market : null;
+    return chart ? marketOf(chart) : null;
   };
 
-  /** One target a click: the chart in use, which takes its own link group along as any change of its market does. */
+  /** One target a click: the chart in use, alone; it leaves its link group, which keeps its market. */
   const open = (market: string) => {
     const chart = liveChart();
-    if (chart) setPanelMarket(chart.id, market);
-    else if (props.panel.link) setLinkMarket(props.panel.link, market);
+    if (chart) setPanelMarket(chart.id, market, true);
   };
 
   const changeAbs = (r: Row | undefined): number | null => (r?.day ? r.last - r.day.open : null);
