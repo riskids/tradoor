@@ -1,6 +1,6 @@
 /**
  * Markets worth a glance: last price, the day's change and volume, streamed.
- * Clicking a row drives the linked group and the chart in use. The list never
+ * Clicking a row drives the chart in use: the one last used that is on screen. The list never
  * reorders itself — knowing where each symbol sits is the point of a fixed
  * column — but it can be split into sections, flagged and dragged into order.
  *
@@ -9,7 +9,7 @@
  */
 import { batch, createEffect, createSignal, For, onCleanup, Show } from 'solid-js';
 import { createStore } from 'solid-js/store';
-import { setOverlay } from '../app/ui';
+import { mobile, setOverlay } from '../app/ui';
 import { call } from '../engine/client';
 import { dayOf, watchDay, type Day } from '../lib/day-feed';
 import { catalog, type Catalog } from '../lib/api';
@@ -100,12 +100,15 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
     subs.clear();
   });
 
+  /** The chart a click lands on: the one in use that is on screen. A phone shows one chart whatever the tabs say, the last one used. */
+  const liveChart = () => targetChart(!mobile());
+
   /** A market under the pointer is fetched before it is clicked. */
   let hoverTimer: ReturnType<typeof setTimeout> | undefined;
   const asked = new Set<string>();
   const warm = (market: string) => {
     clearTimeout(hoverTimer);
-    const chart = targetChart();
+    const chart = liveChart();
     if (!chart || asked.has(market)) return;
     hoverTimer = setTimeout(() => {
       asked.add(market);
@@ -115,16 +118,16 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
   onCleanup(() => clearTimeout(hoverTimer));
 
   const current = (): string | null => {
-    if (props.panel.link) return doc.links[props.panel.link].market;
-    const chart = targetChart();
-    return chart ? marketOf(chart) : null;
+    const chart = liveChart();
+    if (chart) return marketOf(chart);
+    return props.panel.link ? doc.links[props.panel.link].market : null;
   };
 
-  /** The link group takes it, and so does the chart in use, whichever group that one is in. */
+  /** One target a click: the chart in use, which takes its own link group along as any change of its market does. */
   const open = (market: string) => {
-    if (props.panel.link) setLinkMarket(props.panel.link, market);
-    const chart = targetChart();
+    const chart = liveChart();
     if (chart) setPanelMarket(chart.id, market);
+    else if (props.panel.link) setLinkMarket(props.panel.link, market);
   };
 
   const changeAbs = (r: Row | undefined): number | null => (r?.day ? r.last - r.day.open : null);

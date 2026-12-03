@@ -168,8 +168,6 @@ function MobileShell() {
                 <button
                   classList={{ cur: c.id === chart()?.id }}
                   onClick={() => {
-                    // The chart in use is one its group shows, so a chart picked from behind another tab comes to the front of it.
-                    update((d) => activate(d, tabsOf(d.root, c.id)!.id, c.id));
                     focusPanel(c.id);
                     setMobileMenu(false);
                   }}
