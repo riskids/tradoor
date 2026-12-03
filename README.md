@@ -162,7 +162,7 @@ Every screenshot is the live site, or for the journal and training a local one w
         <li>Trendline, ray, horizontal, path, brush, zone, parallel channel, fib, note, measure</li>
         <li>Long and short positions with risk, reward and legs</li>
         <li>A weak or strong magnet to the candles</li>
-        <li>Drawings belong to the market and show on every timeframe, standing on the bar that holds them</li>
+        <li>Drawings belong to the chart they were drawn on and show on every timeframe of its market, standing on the bar that holds them</li>
         <li>Undo and redo, lock, hide per timeframe</li>
       </ul>
     </td>

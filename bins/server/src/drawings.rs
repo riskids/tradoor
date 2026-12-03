@@ -3,7 +3,7 @@
 //! and price, which mean the same thing on any bar length — as on TradingView.
 //! Every query is scoped to the owner the request names, so one browser can
 //! neither see nor change another's — and to the chart, candles or TPO, which
-//! keep separate drawings.
+//! keep separate drawings, and to the one chart panel it was drawn in.
 //!
 //! Strict about the SHAPE of what goes in: `points` is JSONB, so Postgres would
 //! accept any JSON at all, and a row that cannot be rendered cannot be selected
@@ -120,6 +120,9 @@ pub struct Scope {
     /// The named layout the drawings belong to; `default` when absent.
     #[serde(default)]
     layout: Option<String>,
+    /// The chart panel the drawings were made in, and the only one that shows them.
+    #[serde(default)]
+    panel: Option<String>,
 }
 
 /// Just the layout, for the endpoints that name a drawing by id.
@@ -138,6 +141,17 @@ fn layout_of(raw: Option<&str>) -> ApiResult<&str> {
     }
 }
 
+/// A panel is named as the layout document names it. None names no panel: a
+/// page from before panels kept their own drawings, which reads and writes the
+/// ones no panel has taken yet.
+fn panel_of(raw: Option<&str>) -> ApiResult<&str> {
+    match raw {
+        None => Ok(""),
+        Some(p) if !p.is_empty() && p.len() <= 64 && p.bytes().all(|b| b.is_ascii_graphic()) => Ok(p),
+        Some(_) => Err(ApiError::bad_request("panel ids are 1–64 printable ASCII characters")),
+    }
+}
+
 /// The market a chart shows: one, or one priced in another — `venue:A/venue:B`,
 /// two different markets — whose drawings are its own.
 pub fn chart_market(raw: &str) -> Option<String> {
@@ -150,7 +164,7 @@ pub fn chart_market(raw: &str) -> Option<String> {
 }
 
 impl Scope {
-    fn validated(&self) -> ApiResult<(String, &str, &str, &str)> {
+    fn validated(&self) -> ApiResult<(String, &str, &str, &str, &str)> {
         let market = chart_market(&self.market).ok_or_else(|| ApiError::bad_request(format!("not a market: '{}' (expected venue:SYMBOL, or venue:A/venue:B)", self.market)))?;
         ChartTimeframe::parse(&self.timeframe).ok_or_else(|| ApiError::bad_request(format!("invalid timeframe: '{}'", self.timeframe)))?;
         let chart = match self.chart.as_deref() {
@@ -159,7 +173,7 @@ impl Scope {
             Some("training") => "training",
             Some(other) => return Err(ApiError::bad_request(format!("chart is candles, tpo or training, not '{other}'"))),
         };
-        Ok((market, &self.timeframe, chart, layout_of(self.layout.as_deref())?))
+        Ok((market, &self.timeframe, chart, layout_of(self.layout.as_deref())?, panel_of(self.panel.as_deref())?))
     }
 }
 
@@ -174,29 +188,48 @@ fn row_json(r: &tokio_postgres::Row) -> Value {
 
 pub async fn list(State(state): State<AppState>, headers: HeaderMap, Query(scope): Query<Scope>) -> ApiResult<Json<Value>> {
     let owner = owner(&headers)?;
-    let (market, _, chart, layout) = scope.validated()?;
+    let (market, _, chart, layout, panel) = scope.validated()?;
     let client = state.pool.get().await?;
-    let rows = client.query(&format!("SELECT {COLUMNS} FROM drawing WHERE owner = $1 AND market = $2 AND chart = $3 AND layout = $4 ORDER BY id"), &[&owner, &market, &chart, &layout]).await?;
+    // Drawings from before a panel kept its own go to the first panel that opens
+    // their chart. Only to one the saved layout holds (the training view has its
+    // one chart): a browser still showing a layout it is about to replace with
+    // the saved one must not carry them off under a panel nobody will see again.
+    // Until one takes them every panel shows them, so none is ever out of sight.
+    // ponytail: a closed panel's drawings stay in the table until their layout is
+    // deleted. Upgrade path: drop them when a saved layout no longer holds the panel.
+    if !panel.is_empty() {
+        client
+            .execute(
+                "UPDATE drawing SET panel = $5 WHERE owner = $1 AND market = $2 AND chart = $3 AND layout = $4 AND panel = ''
+                 AND ($3 = 'training' OR EXISTS (SELECT 1 FROM workspace w WHERE w.owner = $1 AND w.id = $4 AND (w.doc -> 'panels') ? $5))",
+                &[&owner, &market, &chart, &layout, &panel],
+            )
+            .await?;
+    }
+    let rows = client
+        .query(&format!("SELECT {COLUMNS} FROM drawing WHERE owner = $1 AND market = $2 AND chart = $3 AND layout = $4 AND panel IN ($5, '') ORDER BY id"), &[&owner, &market, &chart, &layout, &panel])
+        .await?;
     // Kinds this version no longer draws are left out rather than shipped to a
     // renderer that cannot show — or delete — them.
     let drawings: Vec<Value> = rows.iter().filter(|r| KINDS.contains(&r.get::<_, &str>(3))).map(row_json).collect();
     Ok(Json(json!({ "count": drawings.len(), "drawings": drawings })))
 }
 
-pub async fn insert(client: &tokio_postgres::Client, owner: &str, market: &str, timeframe: &str, chart: &str, layout: &str, input: &DrawingInput) -> Result<tokio_postgres::Row, tokio_postgres::Error> {
+#[allow(clippy::too_many_arguments)]
+pub async fn insert(client: &tokio_postgres::Client, owner: &str, market: &str, timeframe: &str, chart: &str, layout: &str, panel: &str, input: &DrawingInput) -> Result<tokio_postgres::Row, tokio_postgres::Error> {
     let points = serde_json::to_value(&input.points).expect("points serialise");
     let style = Value::Object(input.style.clone());
     client
         .query_one(
-            &format!("INSERT INTO drawing (owner, market, timeframe, chart, layout, kind, points, style, label) VALUES ($1, $2, $3, $8, $9, $4, $5, $6, $7) RETURNING {COLUMNS}"),
-            &[&owner, &market, &timeframe, &input.kind, &points, &style, &input.label, &chart, &layout],
+            &format!("INSERT INTO drawing (owner, market, timeframe, chart, layout, panel, kind, points, style, label) VALUES ($1, $2, $3, $8, $9, $10, $4, $5, $6, $7) RETURNING {COLUMNS}"),
+            &[&owner, &market, &timeframe, &input.kind, &points, &style, &input.label, &chart, &layout, &panel],
         )
         .await
 }
 
 pub async fn create(State(state): State<AppState>, headers: HeaderMap, Query(scope): Query<Scope>, Json(body): Json<Value>) -> ApiResult<(StatusCode, Json<Value>)> {
     let owner = owner(&headers)?;
-    let (market, timeframe, chart, layout) = scope.validated()?;
+    let (market, timeframe, chart, layout, panel) = scope.validated()?;
     let input = parse_body(&body).map_err(ApiError::bad_request)?;
     let client = state.pool.get().await?;
     let held: i64 = client.query_one("SELECT count(*) FROM drawing WHERE owner = $1", &[&owner]).await?.get(0);
@@ -206,7 +239,7 @@ pub async fn create(State(state): State<AppState>, headers: HeaderMap, Query(sco
     if held == 0 && !crate::limits::new_owner(&state, &headers) {
         return Err(ApiError(axum::http::StatusCode::TOO_MANY_REQUESTS, "too many new browser ids from this address; wait a while".into()));
     }
-    let row = insert(&client, &owner, &market, timeframe, chart, layout, &input).await?;
+    let row = insert(&client, &owner, &market, timeframe, chart, layout, panel, &input).await?;
     let drawing = row_json(&row);
     // A training chart's positions are drawings, not trades in the journal.
     if chart != "training" {
@@ -286,12 +319,12 @@ pub async fn delete_one(State(state): State<AppState>, headers: HeaderMap, Path(
     }
 }
 
-/// Every drawing on one market's chart — on every timeframe, since each shows them all.
+/// Every drawing one panel shows on a market's chart — on every timeframe, since each shows them all.
 pub async fn clear(State(state): State<AppState>, headers: HeaderMap, Query(scope): Query<Scope>) -> ApiResult<Json<Value>> {
     let owner = owner(&headers)?;
-    let (market, _, chart, layout) = scope.validated()?;
+    let (market, _, chart, layout, panel) = scope.validated()?;
     let client = state.pool.get().await?;
-    let deleted = client.execute("DELETE FROM drawing WHERE owner = $1 AND market = $2 AND chart = $3 AND layout = $4", &[&owner, &market, &chart, &layout]).await?;
+    let deleted = client.execute("DELETE FROM drawing WHERE owner = $1 AND market = $2 AND chart = $3 AND layout = $4 AND panel IN ($5, '')", &[&owner, &market, &chart, &layout, &panel]).await?;
     Ok(Json(json!({ "deleted": deleted })))
 }
 
@@ -315,6 +348,17 @@ mod tests {
         assert!(layout_of(Some("../x")).is_err());
         assert!(layout_of(Some("HTF")).is_err());
         assert!(layout_of(Some("")).is_err());
+    }
+
+    #[test]
+    fn a_drawing_stays_in_the_panel_it_was_drawn_in() {
+        let scope = |panel: Option<&str>| Scope { market: "binance-perp:BTCUSDT".into(), timeframe: "1h".into(), chart: None, layout: None, panel: panel.map(str::to_string) };
+        assert_eq!(scope(Some("chart-k3j9x0a")).validated().unwrap().4, "chart-k3j9x0a");
+        assert_eq!(scope(Some("training-chart")).validated().unwrap().4, "training-chart");
+        assert_eq!(scope(None).validated().unwrap().4, "", "a page from before panels names none");
+        assert!(scope(Some("")).validated().is_err());
+        assert!(scope(Some("chart 1")).validated().is_err());
+        assert!(scope(Some(&"a".repeat(65))).validated().is_err());
     }
 
     fn point() -> Value {

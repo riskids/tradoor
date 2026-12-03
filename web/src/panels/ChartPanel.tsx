@@ -680,7 +680,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   async function loadDrawings(): Promise<void> {
     const req = ++drawingsRequest;
     try {
-      const res = await api.drawings(market(), timeframe(), chartKind());
+      const res = await api.drawings(market(), timeframe(), chartKind(), id);
       if (req !== drawingsRequest) return;
       batch(() => {
         setDrawings(res.drawings);
@@ -696,8 +696,8 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   }
 
   // A tool armed on one chart must not start drawing on the next. Drawings
-  // belong to the market and the chart — candles or TPO — so a new timeframe
-  // keeps them without a refetch, and switching to TPO reads its own.
+  // belong to this panel, the market and the chart — candles or TPO — so a new
+  // timeframe keeps them without a refetch, and switching to TPO reads its own.
   createEffect(
     on([market, timeframe, chartKind], ([m, , kind], prev) => {
       batch(() => {
@@ -735,7 +735,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     if (!ref) history.record({ kind: 'create', ref: r, drawing: temporary });
     setDrawings((list) => [...list, temporary]);
     try {
-      const { drawing } = await api.createDrawing(m, tf, kind, { kind: input.kind, points: input.points, label: input.label ?? undefined, style: input.style });
+      const { drawing } = await api.createDrawing(m, tf, kind, id, { kind: input.kind, points: input.points, label: input.label ?? undefined, style: input.style });
       setDrawError(null);
       const kept = onSameChart(m, kind) && drawings().some((d) => d.id === temporary.id);
       if (!kept) {
@@ -848,12 +848,12 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   async function clearDrawings(record = true): Promise<void> {
     const list = drawings();
     const n = list.length;
-    if (n === 0 || (record && !confirm(`Remove all ${n} drawings on ${symbolOf(market())}, on every timeframe? Ctrl+Z brings them back.`))) return;
+    if (n === 0 || (record && !confirm(`Remove all ${n} drawings on this chart? Ctrl+Z brings them back.`))) return;
     if (record) history.record({ kind: 'clear', items: list.map((d) => ({ ref: history.ref(d.id), drawing: d })) });
     setDrawings([]);
     setSelected(null);
     try {
-      await api.clearDrawings(market(), timeframe(), chartKind());
+      await api.clearDrawings(market(), timeframe(), chartKind(), id);
       setDrawError(null);
     } catch (e) {
       setDrawError(errorText(e));
@@ -1316,7 +1316,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           >
             <Icon name="trash" />
           </button>
-          <button class="del" disabled={drawings().length === 0} data-tip={`Remove all ${drawings().length} drawings on this market, on every timeframe`} onClick={() => void clearDrawings()}>
+          <button class="del" disabled={drawings().length === 0} data-tip={`Remove all ${drawings().length} drawings on this chart`} onClick={() => void clearDrawings()}>
             <Icon name="eraser" />
           </button>
           <Show when={drawings().length > 0}>

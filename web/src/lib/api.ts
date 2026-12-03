@@ -113,9 +113,9 @@ export interface Drawing {
 /** A market's candle chart and its TPO chart keep separate drawings, and the training chart its own. */
 export type ChartKind = 'candles' | 'tpo' | 'training';
 
-/** Drawings belong to a market, a chart kind and the layout open in this tab. */
-const scope = (market: string, timeframe: string, chart: ChartKind): string =>
-  `market=${encodeURIComponent(market)}&timeframe=${encodeURIComponent(timeframe)}&chart=${chart}&layout=${encodeURIComponent(activeLayoutId())}`;
+/** Drawings belong to a market, a chart kind, the layout open in this tab and the one chart panel they were drawn in. */
+const scope = (market: string, timeframe: string, chart: ChartKind, panel: string): string =>
+  `market=${encodeURIComponent(market)}&timeframe=${encodeURIComponent(timeframe)}&chart=${chart}&layout=${encodeURIComponent(activeLayoutId())}&panel=${encodeURIComponent(panel)}`;
 
 /** One of the four totals: 1h, 4h, 12h or 24h, over every exchange. */
 export interface LiquidationWindow {
@@ -552,12 +552,12 @@ export const api = {
     const { body } = await request<{ ok: boolean; db: boolean }>('/api/health');
     return body ?? { ok: false, db: false };
   },
-  drawings: (market: string, timeframe: string, chart: ChartKind) => json<{ count: number; drawings: Drawing[] }>(`/api/drawings?${scope(market, timeframe, chart)}`),
-  createDrawing: (market: string, timeframe: string, chart: ChartKind, input: { kind: string; points: DrawingPoint[]; label?: string; style?: Style }) =>
-    json<{ drawing: Drawing }>(`/api/drawings?${scope(market, timeframe, chart)}`, { method: 'POST', body: input }),
+  drawings: (market: string, timeframe: string, chart: ChartKind, panel: string) => json<{ count: number; drawings: Drawing[] }>(`/api/drawings?${scope(market, timeframe, chart, panel)}`),
+  createDrawing: (market: string, timeframe: string, chart: ChartKind, panel: string, input: { kind: string; points: DrawingPoint[]; label?: string; style?: Style }) =>
+    json<{ drawing: Drawing }>(`/api/drawings?${scope(market, timeframe, chart, panel)}`, { method: 'POST', body: input }),
   updateDrawing: (id: number, patch: { points?: DrawingPoint[]; label?: string | null; style?: Style }) => json<{ drawing: Drawing }>(`/api/drawings/${id}?layout=${encodeURIComponent(activeLayoutId())}`, { method: 'PATCH', body: patch }),
   deleteDrawing: (id: number) => json<{ id: number }>(`/api/drawings/${id}?layout=${encodeURIComponent(activeLayoutId())}`, { method: 'DELETE' }),
-  clearDrawings: (market: string, timeframe: string, chart: ChartKind) => json<{ deleted: number }>(`/api/drawings?${scope(market, timeframe, chart)}`, { method: 'DELETE' }),
+  clearDrawings: (market: string, timeframe: string, chart: ChartKind, panel: string) => json<{ deleted: number }>(`/api/drawings?${scope(market, timeframe, chart, panel)}`, { method: 'DELETE' }),
   alerts: () => json<{ alerts: Alert[]; log: AlertLog[] }>('/api/alerts'),
   createAlert: (input: { market: string; condition: AlertCondition; price: number; message?: string | null; atPrice?: number; style?: AlertStyle }) => json<{ alert: Alert }>('/api/alerts', { method: 'POST', body: input }),
   updateAlert: (id: number, patch: { price?: number; condition?: AlertCondition; message?: string | null; active?: boolean; atPrice?: number; style?: AlertStyle }) => json<{ alert: Alert }>(`/api/alerts/${id}`, { method: 'PATCH', body: patch }),
