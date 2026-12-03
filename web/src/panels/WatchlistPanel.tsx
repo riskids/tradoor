@@ -1,6 +1,6 @@
 /**
  * Markets worth a glance: last price, the day's change and volume, streamed.
- * Clicking a row drives the linked group, or the last chart used. The list never
+ * Clicking a row drives the linked group and the chart in use. The list never
  * reorders itself — knowing where each symbol sits is the point of a fixed
  * column — but it can be split into sections, flagged and dragged into order.
  *
@@ -120,11 +120,9 @@ export function WatchlistPanel(props: { panel: WatchlistPanelState }) {
     return chart ? marketOf(chart) : null;
   };
 
+  /** The link group takes it, and so does the chart in use, whichever group that one is in. */
   const open = (market: string) => {
-    if (props.panel.link) {
-      setLinkMarket(props.panel.link, market);
-      return;
-    }
+    if (props.panel.link) setLinkMarket(props.panel.link, market);
     const chart = targetChart();
     if (chart) setPanelMarket(chart.id, market);
   };
