@@ -11,7 +11,7 @@ import { activeLayoutId, DEFAULT_LAYOUT, layoutIdFor, layoutSummary, localKeyFor
 import { identity } from '../lib/owner';
 import { readJson, readPref, writePref } from '../lib/prefs';
 import { toast } from '../lib/toasts';
-import { defaultWorkspace, tabsOf, validate, type ChartPanelState, type LinkColor, type Panel, type WorkspaceDoc } from './model';
+import { defaultWorkspace, tabsOf, validate, type ChartPanelState, type LinkColor, type Panel, type WatchlistPanelState, type WorkspaceDoc } from './model';
 import { TIMEFRAMES } from '../lib/timeframes';
 
 export type { LayoutMeta };
@@ -77,6 +77,17 @@ export function targetChart(): ChartPanelState | null {
   const charts = Object.values(doc.panels).filter((p): p is ChartPanelState => p.type === 'chart');
   // Before one is used, the first on screen: a chart behind another tab has drawn nothing, not even a price.
   return charts.find((p) => tabsOf(doc.root, p.id)?.active === p.id) ?? charts[0] ?? null;
+}
+
+/**
+ * The watchlist Up and Down walk from `panel`: itself when it is one, else the
+ * first showing. Never chosen by link: a ticker stepped to takes its chart out
+ * of its group, and the next press must walk the same list.
+ */
+export function watchlistFor(panel: Panel): WatchlistPanelState | null {
+  if (panel.type === 'watchlist') return panel;
+  const lists = Object.values(doc.panels).filter((p): p is WatchlistPanelState => p.type === 'watchlist' && p.markets.length > 0);
+  return lists.find((w) => tabsOf(doc.root, w.id)?.active === w.id) ?? lists[0] ?? null;
 }
 
 export const marketOf = (p: Panel): string => (p.link ? doc.links[p.link].market : p.market);

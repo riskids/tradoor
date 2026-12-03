@@ -76,3 +76,26 @@ Deno.test('a ticker chosen for one panel is that panel’s alone: it leaves the 
     globalThis.setTimeout = timeout;
   }
 });
+
+import { addPanel, newPanel, tabsOf } from './model.ts';
+import { update, watchlistFor } from './store.ts';
+
+Deno.test('the watchlist the arrow keys walk stays the same one after a step takes the chart out of its group', () => {
+  const chart = Object.values(doc.panels).find((p) => p.type === 'chart' && p.link);
+  const first = Object.values(doc.panels).find((p) => p.type === 'watchlist');
+  assert(chart?.link && first && first.link === chart.link, 'a chart linked with the default watchlist');
+  const timeout = globalThis.setTimeout;
+  globalThis.setTimeout = (() => 0) as unknown as typeof setTimeout;
+  try {
+    // A second list, not linked, showing beside the first.
+    const other = newPanel('watchlist');
+    update((d) => addPanel(d, other, tabsOf(d.root, first.id)!.id, 'bottom'));
+    const walked = watchlistFor(chart);
+    assertEquals(walked?.id, first.id);
+    setPanelMarket(chart.id, marketOf(chart) === 'binance-perp:SOLUSDT' ? 'binance-perp:BTCUSDT' : 'binance-perp:SOLUSDT', true);
+    assertEquals([doc.panels[chart.id]!.link, watchlistFor(doc.panels[chart.id]!)?.id], [null, first.id]);
+    assertEquals(watchlistFor(doc.panels[other.id]!)?.id, other.id, 'a focused watchlist walks itself');
+  } finally {
+    globalThis.setTimeout = timeout;
+  }
+});

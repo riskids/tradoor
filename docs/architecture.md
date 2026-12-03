@@ -196,7 +196,8 @@ saved it (or with the session's start, once signed in): taking another browser's
 copy stamped for someone else is not opened with — it would show the wrong
 workspace and, being the newer of the two, save it over the one asked for. Panels in a link group share one market; the
 timeframe is each panel's own. A ticker chosen for a panel — in its symbol search, or from a watchlist, which drives the
-last chart used — is that panel's alone: the panel leaves its group, and the link button puts it back. The
+last chart used — is that panel's alone: the panel leaves its group, and the link button puts it back. Up and Down walk the focused watchlist, else the first one
+showing, whatever its link: leaving the group does not change which list the next press walks. The
 timeframes starred in a chart's timeframe menu are the buttons on every chart's
 bar (`WorkspaceDoc.timeframes`, kept with the layout).
 

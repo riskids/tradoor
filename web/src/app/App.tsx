@@ -20,7 +20,7 @@ import { takeNotice } from '../lib/owner';
 import { insertMarket, isSection, visible } from '../lib/watchlist';
 import { Layout, panelTitle } from '../workspace/Layout';
 import { ChartPanel } from '../panels/ChartPanel';
-import { addPanel, LINK_COLORS, newPanel, PANEL_TITLE, PANEL_TYPES, removePanel, tabsOf, TPO_SPLITS, type ChartPanelState, type DropZone, type Panel, type PanelType, type WatchlistPanelState } from '../workspace/model';
+import { addPanel, LINK_COLORS, newPanel, PANEL_TITLE, PANEL_TYPES, removePanel, tabsOf, TPO_SPLITS, type ChartPanelState, type DropZone, type Panel, type PanelType } from '../workspace/model';
 import {
   detached,
   doc,
@@ -38,6 +38,7 @@ import {
   targetChart,
   timeframeOf,
   update,
+  watchlistFor,
 } from '../workspace/store';
 import { CAPTURE_KEY, chartControllers, closeOverlay, isTypingTarget, journalOpen, MAGNET_KEY, mobileMenu, overlay, panelSteps, setJournalOpen, setMagnetHeld, setOverlay, setTrainingOpen, toggleMagnet, TOOL_KEYS, TRAINING_CHART, trainingOpen } from './ui';
 
@@ -130,11 +131,10 @@ function commands(): Command[] {
 
 /**
  * Up and Down walk a watchlist, switching the chart to the next market in it:
- * the focused watchlist, else the one linked with this panel, else any.
+ * the focused watchlist, else the first one showing.
  */
 function stepWatchlist(panel: Panel, step: number): boolean {
-  const lists = Object.values(doc.panels).filter((p): p is WatchlistPanelState => p.type === 'watchlist' && p.markets.length > 0);
-  const list = panel.type === 'watchlist' ? panel : (lists.find((w) => panel.link && w.link === panel.link) ?? lists.find((w) => !w.link) ?? lists[0]);
+  const list = watchlistFor(panel);
   if (!list || list.markets.length === 0) return false;
   // What the list drives: the panel asked from, or the last chart.
   const target = panel.type === 'watchlist' ? targetChart() : panel;
