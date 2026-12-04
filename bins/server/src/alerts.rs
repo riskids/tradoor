@@ -21,15 +21,17 @@ pub const MAX_PER_OWNER: i64 = 800;
 /// Log entries kept per browser, newest first.
 const LOG_KEPT: i64 = 500;
 const MAX_MESSAGE: usize = 280;
+/// The soonest an "every time" alert fires again: TradingView's once a minute.
+pub const EVERY_MS: i64 = 60_000;
 
-const COLUMNS: &str = "id, market, condition, price, message, active, created_at, triggered_at, trigger_price, start_price, style";
+const COLUMNS: &str = "id, market, condition, price, message, active, created_at, triggered_at, trigger_price, start_price, style, every_time, expires_at";
 
 fn row_json(r: &tokio_postgres::Row) -> Value {
     json!({
         "id": r.get::<_, i64>(0), "market": r.get::<_, String>(1), "condition": r.get::<_, String>(2), "price": r.get::<_, f64>(3),
         "message": r.get::<_, Option<String>>(4), "active": r.get::<_, bool>(5), "createdAt": r.get::<_, i64>(6),
         "triggeredAt": r.get::<_, Option<i64>>(7), "triggerPrice": r.get::<_, Option<f64>>(8), "startPrice": r.get::<_, Option<f64>>(9),
-        "style": r.get::<_, Value>(10),
+        "style": r.get::<_, Value>(10), "everyTime": r.get::<_, bool>(11), "expiresAt": r.get::<_, Option<i64>>(12),
     })
 }
 
@@ -108,6 +110,27 @@ pub fn style(v: &Value) -> Result<Value, String> {
     Ok(Value::Object(out))
 }
 
+/// TradingView's "Trigger": `everyTime` true keeps the alert active after it
+/// fires, to fire again a minute on at the soonest; false is "Only once".
+/// `None` when the body does not say.
+pub fn every_time(v: Option<&Value>) -> Result<Option<bool>, String> {
+    match v {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(b)) => Ok(Some(*b)),
+        _ => Err("everyTime must be true or false".to_string()),
+    }
+}
+
+/// TradingView's "Expiration": `expiresAt` is the unix ms the alert stops at by
+/// itself, null for open-ended. The outer `None` is a body that does not say.
+pub fn expires_at(v: Option<&Value>, now: i64) -> Result<Option<Option<i64>>, String> {
+    match v {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(None)),
+        Some(v) => v.as_f64().filter(|t| t.is_finite() && *t > now as f64).map(|t| Some(Some(t as i64))).ok_or_else(|| "expiresAt must be a time ahead, in unix ms, or null".to_string()),
+    }
+}
+
 /// An alert off the wire; the error names the field and becomes the 400.
 pub fn parse_body(body: &Value) -> Result<AlertInput, String> {
     let b = body.as_object().ok_or("body must be a JSON object")?;
@@ -133,6 +156,9 @@ pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> ApiResul
 pub async fn create(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Value>) -> ApiResult<(StatusCode, Json<Value>)> {
     let owner = owner(&headers)?;
     let input = parse_body(&body).map_err(ApiError::bad_request)?;
+    let now = now_ms();
+    let every = every_time(body.get("everyTime")).map_err(ApiError::bad_request)?.unwrap_or(false);
+    let expiry = expires_at(body.get("expiresAt"), now).map_err(ApiError::bad_request)?.flatten();
     let client = state.pool.get().await?;
     let held: i64 = client.query_one("SELECT count(*) FROM alert WHERE owner = $1", &[&owner]).await?.get(0);
     if held >= MAX_PER_OWNER {
@@ -140,8 +166,8 @@ pub async fn create(State(state): State<AppState>, headers: HeaderMap, Json(body
     }
     let row = client
         .query_one(
-            &format!("INSERT INTO alert (owner, market, condition, price, message, created_at, start_price, style) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING {COLUMNS}"),
-            &[&owner, &input.market, &input.condition, &input.price, &input.message, &now_ms(), &input.at_price, &input.style],
+            &format!("INSERT INTO alert (owner, market, condition, price, message, created_at, start_price, style, every_time, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING {COLUMNS}"),
+            &[&owner, &input.market, &input.condition, &input.price, &input.message, &now, &input.at_price, &input.style, &every, &expiry],
         )
         .await?;
     Ok((StatusCode::CREATED, Json(json!({ "alert": row_json(&row) }))))
@@ -150,6 +176,10 @@ pub async fn create(State(state): State<AppState>, headers: HeaderMap, Json(body
 /// Stop an alert at the price that met it and write its log line, returning
 /// both rows. `None` when it had already stopped: only an active alert fires,
 /// so a second watcher reporting the same cross is not a second trigger.
+///
+/// An "every time" alert stays active instead and takes a trigger a minute
+/// after its last at the soonest; one past its expiry takes none. Both are
+/// decided in the statement, so every watcher is held to them alike.
 ///
 /// `approach` is the price before the one that met the level — for an alert
 /// made before the price it was set from was kept, that is what says which way
@@ -163,7 +193,15 @@ pub async fn record_trigger(
     approach: Option<f64>,
 ) -> Result<Option<(tokio_postgres::Row, tokio_postgres::Row)>, tokio_postgres::Error> {
     let fired = client
-        .query_opt(&format!("UPDATE alert SET active = FALSE, triggered_at = $3, trigger_price = $4 WHERE id = $1 AND owner = $2 AND active RETURNING {COLUMNS}"), &[&id, &owner, &now, &value])
+        .query_opt(
+            &format!(
+                "UPDATE alert SET active = every_time, triggered_at = $3, trigger_price = $4
+                 WHERE id = $1 AND owner = $2 AND active AND (expires_at IS NULL OR expires_at > $3)
+                   AND NOT (every_time AND triggered_at IS NOT NULL AND triggered_at > $3 - {EVERY_MS})
+                 RETURNING {COLUMNS}"
+            ),
+            &[&id, &owner, &now, &value],
+        )
         .await?;
     let Some(fired) = fired else { return Ok(None) };
     let from = fired.get::<_, Option<f64>>(9).or(approach);
@@ -182,8 +220,9 @@ pub async fn record_trigger(
 
 /// Edit, restart or trigger one alert:
 /// `{price?, condition?, message?}` edits it (and restarts it, as TradingView does);
+/// `{everyTime?, expiresAt?}` set how often it fires and when it stops by itself;
 /// `{style}` restyles its line and leaves it as it was;
-/// `{active: true}` restarts a stopped one; `{triggered: {value}}` records a trigger
+/// `{active: true}` restarts a stopped one and `{active: false}` stops it; `{triggered: {value}}` records a trigger
 /// — the alert stops and the log gains a line.
 pub async fn update(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<i64>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     let owner = owner(&headers)?;
@@ -225,16 +264,24 @@ pub async fn update(State(state): State<AppState>, headers: HeaderMap, Path(id):
     let active = if stop { false } else { restart || row.get::<_, bool>(5) };
     // A level moved is a level set afresh: the price it was moved from is the
     // one that says which way it is reached.
+    let now = now_ms();
+    let new_every = every_time(b.get("everyTime")).map_err(ApiError::bad_request)?.unwrap_or_else(|| row.get(11));
+    // An expiry already past would stop a restarted alert at once: restarting
+    // without a new one leaves it open-ended.
+    let new_expiry = match expires_at(b.get("expiresAt"), now).map_err(ApiError::bad_request)? {
+        Some(asked) => asked,
+        None => row.get::<_, Option<i64>>(12).filter(|t| !restart || *t > now),
+    };
     let start = b.get("atPrice").and_then(Value::as_f64).filter(|p| p.is_finite() && *p > 0.0).or_else(|| row.get(9));
     let updated = client
         .query_one(
             &format!(
-                "UPDATE alert SET price = $3, condition = $4, message = $5, active = $6, start_price = $8, style = $9,
+                "UPDATE alert SET price = $3, condition = $4, message = $5, active = $6, start_price = $8, style = $9, every_time = $10, expires_at = $11,
                         triggered_at = CASE WHEN $7 THEN NULL ELSE triggered_at END,
                         trigger_price = CASE WHEN $7 THEN NULL ELSE trigger_price END
                  WHERE id = $1 AND owner = $2 RETURNING {COLUMNS}"
             ),
-            &[&id, &owner, &new_price, &new_condition, &new_message, &active, &restart, &start, &new_style],
+            &[&id, &owner, &new_price, &new_condition, &new_message, &active, &restart, &start, &new_style, &new_every, &new_expiry],
         )
         .await?;
     Ok(Json(json!({ "alert": row_json(&updated) })))
@@ -270,11 +317,11 @@ pub async fn clear(State(state): State<AppState>, headers: HeaderMap, Query(q): 
     Ok(Json(json!({ "deleted": n })))
 }
 
-/// Restarts every stopped alert.
+/// Restarts every stopped alert; one whose expiry has passed comes back open-ended.
 pub async fn restart_all(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
     let owner = owner(&headers)?;
     let client = state.pool.get().await?;
-    let n = client.execute("UPDATE alert SET active = TRUE, triggered_at = NULL, trigger_price = NULL WHERE owner = $1 AND NOT active", &[&owner]).await?;
+    let n = client.execute("UPDATE alert SET active = TRUE, triggered_at = NULL, trigger_price = NULL, expires_at = CASE WHEN expires_at <= $2 THEN NULL ELSE expires_at END WHERE owner = $1 AND NOT active", &[&owner, &now_ms()]).await?;
     Ok(Json(json!({ "restarted": n })))
 }
 
@@ -326,5 +373,18 @@ mod tests {
         assert!(parse_body(&json!({ "market": "binance-perp:BTCUSDT", "condition": "above", "price": 1 })).unwrap_err().contains("condition"));
         assert!(parse_body(&json!({ "market": "binance-perp:BTCUSDT", "condition": "less", "price": -1 })).unwrap_err().contains("price"));
         assert!(parse_body(&json!({ "market": "binance-perp:BTCUSDT", "condition": "less", "price": 1, "message": "x".repeat(300) })).unwrap_err().contains("message"));
+    }
+
+    #[test]
+    fn a_trigger_and_an_expiry_are_read_off_the_wire_or_left_alone() {
+        assert_eq!(every_time(None), Ok(None), "a body that does not say keeps what the alert has");
+        assert_eq!(every_time(Some(&json!(true))), Ok(Some(true)));
+        assert!(every_time(Some(&json!("always"))).is_err());
+        let now = 1_800_000_000_000;
+        assert_eq!(expires_at(None, now), Ok(None));
+        assert_eq!(expires_at(Some(&Value::Null), now), Ok(Some(None)), "null is open-ended");
+        assert_eq!(expires_at(Some(&json!(now + 3_600_000)), now), Ok(Some(Some(now + 3_600_000))));
+        assert!(expires_at(Some(&json!(now)), now).is_err(), "an expiry is ahead of now");
+        assert!(expires_at(Some(&json!("tomorrow")), now).is_err());
     }
 }

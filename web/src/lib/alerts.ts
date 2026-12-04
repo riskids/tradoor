@@ -12,7 +12,7 @@
 import { createEffect, createRoot, createSignal } from 'solid-js';
 import { createStore, produce } from 'solid-js/store';
 import { api, catalog, errorText, type Alert, type AlertCondition, type AlertLog, type AlertStyle, type Catalog } from './api';
-import { alertTitle, fires, rose } from './alert-rules';
+import { alertTitle, fires, mayFire, rose } from './alert-rules';
 import { watchDay } from './day-feed';
 import { formatPrice, priceDecimals } from './format';
 import { readJson, writePref } from './prefs';
@@ -96,16 +96,16 @@ function lastStyle(): AlertStyle | undefined {
   return s && typeof s === 'object' && !Array.isArray(s) ? (s as AlertStyle) : undefined;
 }
 
-export async function createAlert(market: string, condition: AlertCondition, price: number, message: string | null = null, atPrice?: number): Promise<Alert> {
+export async function createAlert(market: string, condition: AlertCondition, price: number, message: string | null = null, atPrice?: number, timing: { everyTime?: boolean; expiresAt?: number | null } = {}): Promise<Alert> {
   askNotifications();
-  const { alert } = await api.createAlert({ market, condition, price, message, atPrice, style: lastStyle() });
+  const { alert } = await api.createAlert({ market, condition, price, message, atPrice, style: lastStyle(), ...timing });
   ensurePanel();
   upsert(alert);
   changed();
   return alert;
 }
 
-export async function editAlert(id: number, patch: { price?: number; condition?: AlertCondition; message?: string | null; atPrice?: number }): Promise<void> {
+export async function editAlert(id: number, patch: { price?: number; condition?: AlertCondition; message?: string | null; atPrice?: number; everyTime?: boolean; expiresAt?: number | null }): Promise<void> {
   const { alert } = await api.updateAlert(id, patch);
   upsert(alert);
   changed();
@@ -249,9 +249,10 @@ function onPrice(market: string, cur: number): void {
   const prev = last.get(market) ?? null;
   last.set(market, cur);
   for (const a of state.alerts) {
-    if (!a.active || a.market !== market || firing.has(a.id) || !fires(a.condition, a.price, prev, cur)) continue;
+    if (!a.active || a.market !== market || firing.has(a.id) || !mayFire(a, Date.now()) || !fires(a.condition, a.price, prev, cur)) continue;
     firing.add(a.id);
-    upsert({ ...a, active: false, triggeredAt: Date.now(), triggerPrice: cur });
+    // One that fires every time stays active, and waits a minute from here.
+    upsert({ ...a, active: !!a.everyTime, triggeredAt: Date.now(), triggerPrice: cur });
     announce(a, cur, prev);
     api.triggerAlert(a.id, cur, prev).then(
       ({ alert, log }) => {

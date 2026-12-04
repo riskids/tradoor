@@ -750,7 +750,9 @@ table.venues tr.off td { color: var(--dim); }
 .al-more { position: relative; margin-left: auto; }
 .al-row { position: relative; padding: 6px 10px; border-bottom: 1px solid var(--grid); cursor: pointer; }
 .al-row:hover { background: var(--surface-2); }
-.al-title { font-size: 12px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 64px; }
+.al-title { font-size: 12px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Room for the four actions only while they show: at rest a title keeps its price. */
+.al-row:hover .al-title { padding-right: 90px; }
 .al-row.stopped .al-title { color: var(--muted); font-weight: 500; }
 .al-message { margin-top: 1px; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .al-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 3px; font-size: 10.5px; color: var(--muted); }
@@ -762,11 +764,11 @@ table.venues tr.off td { color: var(--dim); }
 .al-actions button { display: flex; padding: 4px; color: var(--muted); background: var(--surface-3); }
 .al-actions button:hover { color: var(--text); }
 .al-actions button.del:hover { color: var(--bear); }
-/* An alert's restart, edit and delete, which a finger cannot hover out. */
+/* An alert's stop or restart, clone, edit and delete, which a finger cannot hover out. */
 @media (hover: none) {
   .al-actions { opacity: 1; }
   .al-actions button { padding: 5px; }
-  .al-title { padding-right: 80px; }
+  .al-title, .al-row:hover .al-title { padding-right: 104px; }
 }
 .al-bulk { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 6px 4px 10px; border-bottom: 1px solid var(--grid); font-size: 11px; color: var(--muted); white-space: nowrap; }
 .al-bulk span { margin-right: auto; }

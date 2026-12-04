@@ -158,7 +158,7 @@ The file format is described in [format.md](format.md).
 | `GET /api/open-interest?coin=&step=&from=&venues=` | aggregated open interest as candles of `step`, in coins; asking for a coin any exchange lists a perpetual on starts recording it |
 | `GET POST DELETE /api/alerts` | this browser's price alerts and their log; create; delete the stopped, active or all |
 | `GET PATCH /api/telegram` · `POST /api/telegram/link` · `POST /api/telegram/test` · `DELETE /api/telegram/{chat}` | the bot's state and this browser's chats; the reader's zone and how long messages stay; a link code; a test message; unlink |
-| `PATCH DELETE /api/alerts/{id}` | edit, restart or record a trigger (which stops it and logs it); delete |
+| `PATCH DELETE /api/alerts/{id}` | edit, stop, restart, set `everyTime` and `expiresAt`, or record a trigger (which logs it, and stops it unless it fires every time); delete |
 | `POST /api/alerts/restart` · `DELETE /api/alerts/log` | restart every stopped alert; clear the log |
 | `GET PUT /api/workspaces/{id}` | the layout document; a PUT carries the version it was based on and gets `409` with the current document when another tab saved first |
 | `/data/…` | partitions (`immutable`) and manifests (`no-cache`) |
@@ -515,7 +515,10 @@ markets alerts are set on; elsewhere the page is still the only watcher. OKX
 and Hyperliquid name their markets their own way, so the catalogue's `native`
 translates both the asking and the answering (`trades`). Both sides record a trigger through the same two statements and the
 alert must still be active for them to take, so it fires once however many
-watchers see it. The chart draws each active one as a level to drag or delete:
+watchers see it. As on TradingView an alert fires only once and stops, or every
+time — it stays active and takes a trigger a minute after its last at the
+soonest — and may carry an expiry, past which it takes none and the server's
+watcher stops it (`V38`); the panel also stops one by hand and clones one. The chart draws each active one as a level to drag or delete:
 with a mouse a click picks it — its ring fills — and only then does a drag
 move it, so a press meant for the chart cannot shift it; a finger holds it
 instead. Its label is written in the line's own colour.
