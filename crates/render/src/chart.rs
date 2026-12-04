@@ -1929,6 +1929,7 @@ impl Chart {
         let crosshair_price = hover.and_then(|(_, cy)| self.pane_at(cy).map(|i| (i, cy)));
 
         // ---- price tick labels, skipping any a badge sits on
+        let axis_texts = f.texts.len();
         for (pi, pane) in self.panes.iter().enumerate() {
             let axis = Rect { x: plot_w, y: pane.plot.y, w: self.axis_width, h: pane.plot.h };
             let ticks = ticks::price_ticks(&pane.scale, 44.0);
@@ -1966,6 +1967,14 @@ impl Chart {
         }
         if let Some((pi, cy)) = crosshair_price {
             let pane = self.panes[pi];
+            // The crosshair's label covers what it sits on, as TradingView's does. Its
+            // box paints over the boxes under it, but text is a layer above them all,
+            // so each label on the axis is clipped to its own side of the box.
+            for text in &mut f.texts[axis_texts..] {
+                let Some(clip) = text.clip.as_mut() else { continue };
+                let (top, bottom) = if text.y < cy { (clip.y, clip.bottom().min(cy - badge_h / 2.0)) } else { (clip.y.max(cy + badge_h / 2.0), clip.bottom()) };
+                (clip.y, clip.h) = (top, (bottom - top).max(0.0));
+            }
             f.crisp_rect(plot_w + 1.0, cy - badge_h / 2.0, self.axis_width - 1.0, badge_h, t.label_background);
             f.text(plot_w + 6.0, cy, self.format_value(pane.group, pane.scale.price(f64::from(cy))), t.label_text, Align::Left, Baseline::Middle, font, None, None);
         }
@@ -3330,6 +3339,26 @@ mod tests {
         let legend = c.legend();
         assert_eq!(legend.index, Some(499));
         assert!(legend.ohlc.starts_with('O'));
+    }
+
+    #[test]
+    fn the_crosshair_price_label_covers_the_text_of_a_badge_under_it() {
+        let mut c = chart();
+        let badge_h = c.theme.font_px + 6.0;
+        let plot_w = c.plot_width();
+        // Four pixels below the countdown badge's middle, as in the report.
+        let cy = c.panes[0].scale.y(c.candles().last().unwrap().close) as f32 + badge_h + 4.0;
+        c.pointer_move(300.0, cy);
+        let frame = c.render(1_800_000_000_000);
+        let (top, bottom) = (cy - badge_h / 2.0, cy + badge_h / 2.0);
+        let on_axis: Vec<_> = frame.texts.iter().filter(|t| t.x == plot_w + 6.0 && (t.y - cy).abs() < badge_h).collect();
+        assert!(on_axis.iter().any(|t| t.y == cy && t.clip.is_none()), "the crosshair's own label, whole");
+        let under: Vec<_> = on_axis.iter().filter(|t| t.y != cy).collect();
+        assert!(!under.is_empty(), "the countdown badge is under it");
+        for t in under {
+            let clip = t.clip.expect("axis text is clipped");
+            assert!(clip.bottom() <= top + 0.5 || clip.y >= bottom - 0.5, "{:?} at {} shows through the label at {cy}: {clip:?}", t.text, t.y);
+        }
     }
 
     #[test]
