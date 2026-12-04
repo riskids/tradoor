@@ -15,7 +15,7 @@
     {
       "name": "app js",
       "path": ["dist/assets/index-*.js", "dist/assets/web-*.js", "dist/assets/solid-*.js"],
-      "limit": "55.1 kB"
+      "limit": "55.3 kB"
     },
     {
       "name": "engine worker js",

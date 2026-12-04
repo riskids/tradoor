@@ -162,6 +162,10 @@ export interface Alert {
   triggerPrice: number | null;
   /** What the market cost when the level was set: which way it is reached. */
   startPrice: number | null;
+  /** Stays active after it fires and fires again, a minute on at the soonest; false fires once and stops. */
+  everyTime: boolean;
+  /** Unix ms past which it stops by itself; null is open-ended. */
+  expiresAt: number | null;
   /** How its line is drawn; what is left out is the chart's default. */
   style?: AlertStyle;
 }
@@ -559,8 +563,8 @@ export const api = {
   deleteDrawing: (id: number) => json<{ id: number }>(`/api/drawings/${id}?layout=${encodeURIComponent(activeLayoutId())}`, { method: 'DELETE' }),
   clearDrawings: (market: string, timeframe: string, chart: ChartKind, panel: string) => json<{ deleted: number }>(`/api/drawings?${scope(market, timeframe, chart, panel)}`, { method: 'DELETE' }),
   alerts: () => json<{ alerts: Alert[]; log: AlertLog[] }>('/api/alerts'),
-  createAlert: (input: { market: string; condition: AlertCondition; price: number; message?: string | null; atPrice?: number; style?: AlertStyle }) => json<{ alert: Alert }>('/api/alerts', { method: 'POST', body: input }),
-  updateAlert: (id: number, patch: { price?: number; condition?: AlertCondition; message?: string | null; active?: boolean; atPrice?: number; style?: AlertStyle }) => json<{ alert: Alert }>(`/api/alerts/${id}`, { method: 'PATCH', body: patch }),
+  createAlert: (input: { market: string; condition: AlertCondition; price: number; message?: string | null; atPrice?: number; style?: AlertStyle; everyTime?: boolean; expiresAt?: number | null }) => json<{ alert: Alert }>('/api/alerts', { method: 'POST', body: input }),
+  updateAlert: (id: number, patch: { price?: number; condition?: AlertCondition; message?: string | null; active?: boolean; atPrice?: number; style?: AlertStyle; everyTime?: boolean; expiresAt?: number | null }) => json<{ alert: Alert }>(`/api/alerts/${id}`, { method: 'PATCH', body: patch }),
   triggerAlert: (id: number, value: number, from?: number | null) => json<{ alert: Alert; log: AlertLog | null }>(`/api/alerts/${id}`, { method: 'PATCH', body: { triggered: { value, from } } }),
   deleteAlert: (id: number) => send(`/api/alerts/${id}`, { method: 'DELETE' }),
   clearAlerts: (which: 'stopped' | 'active' | 'all') => json<{ deleted: number }>(`/api/alerts?which=${which}`, { method: 'DELETE' }),

@@ -9,7 +9,7 @@
 //! side notices first wins; the other finds it already stopped and writes
 //! nothing.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -119,6 +119,8 @@ async fn refresh(pool: deadpool_postgres::Pool, tx: watch::Sender<Arc<Vec<Watche
 
 async fn read(pool: &deadpool_postgres::Pool) -> anyhow::Result<Vec<Watched>> {
     let client = pool.get().await?;
+    // An alert past its expiry stops by itself, as TradingView's does.
+    client.execute("UPDATE alert SET active = FALSE WHERE active AND expires_at <= $1", &[&now_ms()]).await?;
     let rows = client.query("SELECT id, owner, market, condition, price FROM alert WHERE active ORDER BY id", &[]).await?;
     Ok(rows
         .iter()
@@ -198,8 +200,12 @@ async fn session(
     ping.reset();
     // The price before the last, per symbol: a cross needs a price on each side.
     let mut previous: HashMap<String, f64> = HashMap::new();
-    // Alerts already fired here, so a level that stays met is reported once.
-    let mut fired: HashSet<i64> = HashSet::new();
+    // When each alert was last reported from here, so a level that stays met is
+    // reported once — and once a minute for an "every time" alert, which stays
+    // in the list after it fires.
+    // ponytail: a report the store refuses (the page fired it seconds ago) still
+    // waits the full minute here; carry the alert's own last trigger if that matters.
+    let mut fired: HashMap<i64, i64> = HashMap::new();
     loop {
         tokio::select! {
             frame = ws.next() => {
@@ -215,14 +221,15 @@ async fn session(
                     traded = Instant::now();
                     let market = format!("{}:{}", venue.id(), symbol);
                     let prev = previous.insert(symbol, price);
+                    let now = now_ms();
                     let due: Vec<Watched> = alerts
                         .borrow()
                         .iter()
-                        .filter(|a| a.market == market && !fired.contains(&a.id) && fires(&a.condition, a.price, prev, price))
+                        .filter(|a| a.market == market && fired.get(&a.id).is_none_or(|at| now - at >= alerts::EVERY_MS) && fires(&a.condition, a.price, prev, price))
                         .cloned()
                         .collect();
                     for alert in due {
-                        fired.insert(alert.id);
+                        fired.insert(alert.id, now);
                         if let Err(e) = trigger(pool, telegram, &alert, price, prev).await {
                             tracing::warn!(alert = alert.id, error = %e, "recording an alert trigger");
                         }
@@ -237,7 +244,7 @@ async fn session(
                 }
                 // An alert that is gone from the list has stopped: forget it, so
                 // the same id made active again is watched afresh.
-                fired.retain(|id| list.iter().any(|a| a.id == *id));
+                fired.retain(|id, _| list.iter().any(|a| a.id == *id));
             }
             _ = ping.tick() => {
                 if let Some(frame) = trades::ping(venue) {
@@ -304,6 +311,35 @@ mod tests {
         let log = client.query_one("SELECT count(*), min(start_price) FROM alert_log WHERE owner = $1", &[&OWNER]).await.unwrap();
         assert_eq!(log.get::<_, i64>(0), 1, "one line, from the watcher that got there first");
         assert_eq!(log.get::<_, Option<f64>>(1), Some(99.0), "the price it came from, for an alert that kept none");
+
+        client.execute("DELETE FROM alert_log WHERE owner = $1", &[&OWNER]).await.unwrap();
+        client.execute("DELETE FROM alert WHERE owner = $1", &[&OWNER]).await.unwrap();
+    }
+
+    /// Needs a Postgres at DATABASE_URL with the schema applied; run with
+    /// `cargo test -p tradoor-server -- --ignored`.
+    #[tokio::test]
+    #[ignore = "needs a Postgres at DATABASE_URL"]
+    async fn an_every_time_alert_fires_again_a_minute_on_and_an_expired_one_never() {
+        let url = std::env::var("DATABASE_URL").expect("DATABASE_URL");
+        let pool = deadpool_postgres::Config { url: Some(url), ..Default::default() }.create_pool(Some(deadpool_postgres::Runtime::Tokio1), tokio_postgres::NoTls).unwrap();
+        const OWNER: &str = "zz-test-every-time";
+        let client = pool.get().await.unwrap();
+        client.execute("DELETE FROM alert_log WHERE owner = $1", &[&OWNER]).await.unwrap();
+        client.execute("DELETE FROM alert WHERE owner = $1", &[&OWNER]).await.unwrap();
+
+        let now = now_ms();
+        let insert = "INSERT INTO alert (owner, market, condition, price, created_at, every_time, expires_at) VALUES ($1, 'binance-perp:BTCUSDT', 'greater', 100, $2, $3, $4) RETURNING id";
+        let every: i64 = client.query_one(insert, &[&OWNER, &now, &true, &None::<i64>]).await.unwrap().get(0);
+        assert!(alerts::record_trigger(&client, OWNER, every, 101.0, now, None).await.unwrap().is_some());
+        assert!(alerts::record_trigger(&client, OWNER, every, 102.0, now + alerts::EVERY_MS - 1, None).await.unwrap().is_none(), "within the minute");
+        assert!(alerts::record_trigger(&client, OWNER, every, 103.0, now + alerts::EVERY_MS, None).await.unwrap().is_some(), "a minute on");
+        assert!(client.query_one("SELECT active FROM alert WHERE id = $1", &[&every]).await.unwrap().get::<_, bool>(0), "still active after firing");
+
+        let expired: i64 = client.query_one(insert, &[&OWNER, &now, &false, &Some(now + 10)]).await.unwrap().get(0);
+        assert!(alerts::record_trigger(&client, OWNER, expired, 101.0, now + 10, None).await.unwrap().is_none(), "past its expiry");
+        let log: i64 = client.query_one("SELECT count(*) FROM alert_log WHERE owner = $1", &[&OWNER]).await.unwrap().get(0);
+        assert_eq!(log, 2, "a line for each trigger that took");
 
         client.execute("DELETE FROM alert_log WHERE owner = $1", &[&OWNER]).await.unwrap();
         client.execute("DELETE FROM alert WHERE owner = $1", &[&OWNER]).await.unwrap();

@@ -36,6 +36,27 @@ export function fires(condition: AlertCondition, level: number, prev: number | n
   }
 }
 
+/** The soonest an "every time" alert fires again: once a minute, as TradingView's. */
+export const EVERY_MS = 60_000;
+
+/** What says when an alert fires and why it stopped. */
+export interface Timed {
+  active: boolean;
+  everyTime?: boolean;
+  expiresAt?: number | null;
+  triggeredAt: number | null;
+}
+
+/**
+ * Whether an alert may fire at `now`: not once its expiry has passed, and one
+ * that fires every time only a minute after its last. The server holds every
+ * watcher to the same two rules.
+ */
+export function mayFire(a: Timed, now: number): boolean {
+  if (a.expiresAt != null && a.expiresAt <= now) return false;
+  return !(a.everyTime && a.triggeredAt !== null && now - a.triggeredAt < EVERY_MS);
+}
+
 /**
  * Which way the price came to the level: true it rose to it, false it fell,
  * null when nothing says. The price the level was set from decides it — set it

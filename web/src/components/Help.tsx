@@ -32,7 +32,7 @@ const GROUPS: { title: string; keys: [string, string][] }[] = [
       ['clock by the price axis', 'Add a crossing alert at the price under the pointer'],
       ['hover an alert line', 'Its name, with delete'],
       ['drag an alert line', 'Move it to another price'],
-      ['Alerts panel', 'Every alert, Active or Stopped — Triggered: restart, edit, delete; the Log lists each trigger'],
+      ['Alerts panel', 'Every alert, Active or Stopped: stop, restart, clone, edit (trigger once or once per minute, expiry), delete; the Log lists each trigger'],
     ],
   },
   {

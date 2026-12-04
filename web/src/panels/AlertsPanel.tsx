@@ -1,12 +1,14 @@
 /**
  * Price alerts as TradingView lists them: every alert with its state — Active,
- * or Stopped once it has triggered — and a log of what fired. An alert is made
- * from the chart's price axis (the clock by the crosshair's price) or here.
+ * or Stopped and why (triggered, expired, by hand) — and a log of what fired.
+ * An alert is made from the chart's price axis (the clock by the crosshair's
+ * price) or here, where it is also told how often to fire and when to expire.
  */
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js';
 import { setOverlay } from '../app/ui';
 import { lastPrice } from '../engine/client';
 import { conditionLabel, CONDITIONS, rose } from '../lib/alert-rules';
+import { stateLabel } from '../lib/alert-state';
 import {
   alertState,
   clearAlertLog,
@@ -19,6 +21,7 @@ import {
   openMarket,
   restartAlert,
   restartAllAlerts,
+  stopAlert,
   titleOf,
   unread,
 } from '../lib/alerts';
@@ -46,7 +49,21 @@ interface Form {
   condition: AlertCondition;
   price: string;
   message: string;
+  /** TradingView's Trigger: every time, or only once. */
+  everyTime: boolean;
+  /** TradingView's Expiration: `''` open-ended, `keep` the one it has, else hours from now. */
+  expiry: string;
+  /** The expiry `keep` keeps. */
+  expiresAt: number | null;
 }
+
+/** Hours from now an alert may be set to expire in, and how each reads. */
+const EXPIRIES: [hours: number, label: string][] = [
+  [1, '1 hour'],
+  [24, '1 day'],
+  [168, '1 week'],
+  [720, '30 days'],
+];
 
 const failed = (what: string) => (e: unknown) => toast({ tone: 'warn', title: what, body: errorText(e) });
 
@@ -127,9 +144,16 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
     const market = marketOf(chart);
     const p = lastPrice(chart.id);
     const price = p && p.market === market ? formatPrice(p.price, digitsFor(market, p.price)).replaceAll(',', '') : '';
-    setForm({ id: null, market, condition: 'crossing', price, message: '' });
+    setForm({ id: null, market, condition: 'crossing', price, message: '', everyTime: false, expiry: '', expiresAt: null });
   };
-  const edit = (a: Alert) => setForm({ id: a.id, market: a.market, condition: a.condition, price: String(a.price), message: a.message ?? '' });
+  // An expiry still ahead is kept unless changed; one already past is dropped.
+  const formOf = (a: Alert, id: number | null): Form => {
+    const ahead = a.expiresAt != null && a.expiresAt > Date.now();
+    return { id, market: a.market, condition: a.condition, price: String(a.price), message: a.message ?? '', everyTime: !!a.everyTime, expiry: ahead ? 'keep' : '', expiresAt: ahead ? a.expiresAt : null };
+  };
+  const edit = (a: Alert) => setForm(formOf(a, a.id));
+  /** TradingView's Clone: a new alert set as this one is, to change before it is made. */
+  const clone = (a: Alert) => setForm(formOf(a, null));
 
   /** What the market costs now, which says which way a level is reached. */
   const marketPrice = (market: string): number | undefined => {
@@ -147,9 +171,11 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
       return;
     }
     const atPrice = marketPrice(f.market);
+    const expiresAt = f.expiry === '' ? null : f.expiry === 'keep' ? f.expiresAt : Date.now() + Number(f.expiry) * 3_600_000;
+    const timing = { everyTime: f.everyTime, expiresAt };
     try {
-      if (f.id === null) await createAlert(f.market, f.condition, price, f.message.trim() || null, atPrice);
-      else await editAlert(f.id, { condition: f.condition, price, message: f.message.trim() || null, atPrice });
+      if (f.id === null) await createAlert(f.market, f.condition, price, f.message.trim() || null, atPrice, timing);
+      else await editAlert(f.id, { condition: f.condition, price, message: f.message.trim() || null, atPrice, ...timing });
       setForm(null);
     } catch (e) {
       failed(f.id === null ? 'Alert not created' : 'Alert not saved')(e);
@@ -160,7 +186,7 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
     setMenu(false);
     f().catch(failed(what));
   };
-  const triggered = (n: number) => `${n} triggered alert${n === 1 ? '' : 's'}`;
+  const triggered = (n: number) => `${n} stopped alert${n === 1 ? '' : 's'}`;
   const entries = (n: number) => `${n} log ${n === 1 ? 'entry' : 'entries'}`;
   const restartTriggered = run(restartAllAlerts, 'Alerts not restarted');
   const deleteTriggered = () => {
@@ -218,10 +244,10 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
           <Show when={menu()}>
             <div class="menu" style={{ right: '0', top: '24px' }} onPointerDown={(e) => e.stopPropagation()}>
               <button disabled={!stopped()} onClick={restartTriggered}>
-                Restart all triggered
+                Restart all stopped
               </button>
               <button disabled={!stopped()} onClick={deleteTriggered}>
-                Delete all triggered
+                Delete all stopped
               </button>
               <button disabled={!alertState.log.length} onClick={clearLog}>
                 Clear log
@@ -275,6 +301,23 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
               <input inputmode="decimal" value={f().price} onInput={(e) => setForm({ ...f(), price: e.currentTarget.value })} />
             </label>
             <label>
+              Trigger
+              <select value={f().everyTime ? '1' : ''} onChange={(e) => setForm({ ...f(), everyTime: e.currentTarget.value === '1' })}>
+                <option value="">Only once</option>
+                <option value="1">Once per minute</option>
+              </select>
+            </label>
+            <label>
+              Expiration
+              <select value={f().expiry} onChange={(e) => setForm({ ...f(), expiry: e.currentTarget.value })}>
+                <Show when={f().expiresAt}>
+                  <option value="keep">{formatAlertTime(f().expiresAt!)}</option>
+                </Show>
+                <option value="">Open-ended</option>
+                <For each={EXPIRIES}>{([hours, label]) => <option value={hours}>In {label}</option>}</For>
+              </select>
+            </label>
+            <label>
               Message
               <input placeholder="Optional" maxLength={280} value={f().message} onInput={(e) => setForm({ ...f(), message: e.currentTarget.value })} />
             </label>
@@ -305,19 +348,40 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
                 <div class="al-sub">
                   <MarketTag market={a.market} />
                   <span class="dim">•</span>
-                  <Show when={a.active} fallback={<span class="al-state stopped">Stopped — Triggered</span>}>
-                    <span class="al-state active">Active</span>
+                  <span class="al-state" classList={{ active: a.active, stopped: !a.active }}>
+                    {stateLabel(a, Date.now())}
+                  </span>
+                  <Show when={a.everyTime}>
+                    <span class="dim">• Once per minute</span>
                   </Show>
-                  <Show when={!a.active && a.triggeredAt}>
-                    <span class="dim">• {formatAlertTime(a.triggeredAt!)}</span>
+                  <Show when={a.triggeredAt}>
+                    <span class="dim">
+                      • {a.active ? 'Last ' : ''}
+                      {formatAlertTime(a.triggeredAt!)}
+                    </span>
+                  </Show>
+                  <Show when={a.active && a.expiresAt}>
+                    <span class="dim">• Expires {formatAlertTime(a.expiresAt!)}</span>
                   </Show>
                 </div>
                 <div class="al-actions" onClick={(e) => e.stopPropagation()}>
-                  <Show when={!a.active}>
+                  <Show
+                    when={!a.active}
+                    fallback={
+                      <button data-tip="Stop" aria-label="Stop" onClick={() => stopAlert(a.id).catch(failed('Alert not stopped'))}>
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                          <path d="M7 7h10v10H7z" />
+                        </svg>
+                      </button>
+                    }
+                  >
                     <button data-tip="Restart" aria-label="Restart" onClick={() => restartAlert(a.id).catch(failed('Alert not restarted'))}>
                       <Icon name="reset" size={13} />
                     </button>
                   </Show>
+                  <button data-tip="Clone" aria-label="Clone" onClick={() => clone(a)}>
+                    <Icon name="copy" size={13} />
+                  </button>
                   <button data-tip="Edit" aria-label="Edit" onClick={() => edit(a)}>
                     <Icon name="pencil" size={13} />
                   </button>
