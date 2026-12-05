@@ -828,6 +828,14 @@ class Slot {
     else if (kind === 'hold') e.pointer_hold(x, y);
     else e.double_click(x, y);
     this.afterInput();
+    this.shareCrosshair();
+  }
+
+  /** This chart's crosshair on every other chart, as TradingView syncs it: at
+   *  the same time, and at the same price where the market is the same. With
+   *  the pointer gone from here, gone from them too. */
+  shareCrosshair(): void {
+    for (const other of slots.values()) if (other !== this) other.engine.set_peer_crosshair(this.engine, other.market === this.market);
   }
 
   afterInput(): void {
@@ -1155,6 +1163,8 @@ function handle(msg: ToWorker): void {
       break;
     case 'magnet':
       slot.engine.set_magnet(msg.value);
+      // The crosshair may have moved onto a bar's price, or off it.
+      slot.shareCrosshair();
       break;
     case 'drawings':
       slot.engine.set_drawings(msg.list);
@@ -1193,6 +1203,7 @@ function handle(msg: ToWorker): void {
     case 'wheel':
       slot.engine.wheel(msg.x, msg.y, msg.dx, msg.dy);
       slot.afterInput();
+      slot.shareCrosshair();
       break;
   }
 }

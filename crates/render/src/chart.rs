@@ -353,6 +353,9 @@ pub struct Chart {
     panes: Vec<PaneView>,
     axis_width: f32,
     crosshair: Option<(f32, f32)>,
+    /// Another chart's crosshair, shown here while the pointer is over that one:
+    /// its time, and its price when both charts show the same market.
+    peer: Option<(i64, Option<f64>)>,
     alerts: Vec<AlertLine>,
     /// The alert a click picked: only it is moved by a drag with a mouse, so a
     /// press that only grazes a line on its way to pan leaves the line be.
@@ -433,6 +436,7 @@ impl Chart {
             panes: Vec::new(),
             axis_width: MIN_AXIS_WIDTH,
             crosshair: None,
+            peer: None,
             alerts: Vec::new(),
             flow: Vec::new(),
             loading: false,
@@ -1109,7 +1113,54 @@ impl Chart {
     }
 
     pub fn set_magnet(&mut self, magnet: Magnet) {
+        if self.magnet == magnet {
+            return;
+        }
         self.magnet = magnet;
+        // Ctrl or ⌘ pressed with the pointer at rest: the crosshair and the line
+        // being drawn take the magnet at once, not at the next move.
+        match self.crosshair {
+            Some((x, y)) if matches!(self.drag, Drag::None) => self.pointer_move(x, y),
+            _ => self.touch(),
+        }
+    }
+
+    /// The crosshair on the plot: under the pointer, or — aiming a drawing with
+    /// the magnet on — at the price the anchor will take, as TradingView's is.
+    fn aim(&self) -> Option<(f32, f32)> {
+        let (x, y) = self.crosshair.filter(|(x, y)| *x >= 0.0 && *x < self.plot_width() && *y >= 0.0 && *y < self.time_axis_top())?;
+        // The brush draws where the pointer is, magnet or no.
+        let aiming = self.tool.is_some_and(|t| t != DrawingKind::Brush) && self.magnet_now() != Magnet::Off && self.pane_at(y) == Some(0);
+        let pulled = self.point_at(x, y).filter(|_| aiming).map(|a| self.panes[0].scale.y(a.price) as f32);
+        Some((x, pulled.unwrap_or(y)))
+    }
+
+    /// The crosshair as a bar's time and a price, for the other charts to show.
+    /// No price off the price pane: a study's value means nothing on theirs.
+    pub fn crosshair_point(&self) -> Option<(i64, Option<f64>)> {
+        let (x, y) = self.aim()?;
+        let time = self.slot_time(self.slot_at(x)?)?;
+        Some((time, (self.pane_at(y) == Some(0)).then(|| self.panes[0].scale.price(f64::from(y)))))
+    }
+
+    /// Show another chart's crosshair here — its price too when `price` says
+    /// both show the same market — or none once the pointer has left it.
+    pub fn set_peer_crosshair(&mut self, from: &Chart, price: bool) {
+        let peer = from.crosshair_point().map(|(time, p)| (time, p.filter(|_| price)));
+        if self.peer != peer {
+            self.peer = peer;
+            self.touch();
+        }
+    }
+
+    /// Where another chart's crosshair falls here: on the bar holding its time,
+    /// whatever the timeframe. A `y` of NaN is no level line — no price came
+    /// with it, or the price is off this chart's price pane.
+    fn peer_hover(&self) -> Option<(f32, f32)> {
+        let (time, price) = self.peer?;
+        let x = self.time.x(time_to_logical(&self.times, time as f64)?.floor()) as f32;
+        let y = price.zip(self.panes.first()).map(|(p, pane)| pane.scale.y(p) as f32).filter(|y| self.pane_at(*y) == Some(0));
+        (x >= 0.0 && x < self.plot_width()).then_some((x, y.unwrap_or(f32::NAN)))
     }
 
     pub fn tool(&self) -> Option<DrawingKind> {
@@ -1851,7 +1902,7 @@ impl Chart {
         }
 
         // ---- crosshair
-        let hover = self.crosshair.filter(|(x, y)| *x >= 0.0 && *x < plot_w && *y >= 0.0 && *y < avail && !matches!(self.drag, Drag::Separator { .. } | Drag::Table { .. }));
+        let hover = self.aim().filter(|_| !matches!(self.drag, Drag::Separator { .. } | Drag::Table { .. })).or_else(|| self.peer_hover());
         let hover_slot = hover.and_then(|(x, _)| self.slot_at(x));
         f.clip(None);
         if let (Some((_, cy)), Some(slot)) = (hover, hover_slot) {
@@ -3469,6 +3520,77 @@ mod tests {
         // A day is the exchange's UTC day wherever it is read.
         c.set_timeframe(ChartTimeframe::D1);
         assert_eq!(c.shown_time(bar), bar);
+    }
+
+    #[test]
+    fn aiming_a_drawing_with_the_magnet_on_the_crosshair_takes_the_bars_price() {
+        let mut c = chart();
+        let i = c.candles.len() - 10;
+        let bar = c.candles[i];
+        let x = c.time.x(i as f64) as f32 + 1.0;
+        let y_close = c.panes[0].scale.y(bar.close) as f32;
+        c.pointer_move(x, y_close + 3.0);
+        c.set_magnet(Magnet::Weak);
+        assert_eq!(c.aim(), Some((x, y_close + 3.0)), "no tool: the crosshair stays under the pointer");
+        c.set_tool(Some(DrawingKind::Trendline));
+        assert_eq!(c.aim(), Some((x, y_close)), "a tool armed: on the close three pixels off");
+        assert_eq!(c.crosshair_point(), Some((bar.open_time, Some(c.panes[0].scale.price(f64::from(y_close))))));
+        // ponytail: the label reads the price back from the pixel row, as it always has — exact to
+        // far under a tick at a real market's precision, not at this fixture's eight decimals.
+        // Carry the anchor's price to the label if a market ever shows the difference.
+        let label = c.format_value(Group::Price, c.panes[0].scale.price(f64::from(y_close)));
+        let axis_x = c.plot_width() + 6.0;
+        let on_axis: Vec<_> = c.render(1_800_000_000_000).texts.iter().filter(|t| t.x == axis_x && t.clip.is_none()).map(|t| (t.y, t.text.clone())).collect();
+        assert_eq!(on_axis, vec![(y_close, label)], "and its label reads the close");
+        // The magnet let go (⌘ released) with the pointer at rest: back under it, and drawn again.
+        let _ = c.render(1_800_000_000_000);
+        c.set_magnet(Magnet::Off);
+        assert_eq!(c.aim(), Some((x, y_close + 3.0)));
+        assert!(c.dirty);
+    }
+
+    #[test]
+    fn another_charts_crosshair_shows_on_the_bar_holding_its_time() {
+        let mut a = chart();
+        let mut b = chart();
+        let i = a.candles.len() - 10;
+        let (x, y) = (a.time.x(i as f64) as f32 + 2.0, 200.0);
+        a.pointer_move(x, y);
+        let (time, price) = a.crosshair_point().expect("a crosshair on the plot");
+        assert_eq!(time, a.candles[i].open_time);
+
+        // The same market: the time and the price. Forty minutes into the bar is still that bar.
+        assert!(price.is_some());
+        b.set_peer_crosshair(&a, true);
+        let (px, py) = b.peer_hover().expect("on screen");
+        assert_eq!(px, b.time.x(i as f64) as f32);
+        assert!((py - y).abs() < 1e-3);
+        let label = ticks::crosshair_label(time, Some(HOUR), false);
+        assert!(b.render(1_800_000_000_000).texts.iter().any(|t| t.text == label), "the time label of its bar");
+        assert_eq!(b.legend().index, Some(b.total_bars() - 1), "the legend is the pointer's alone");
+
+        // Another market: the time alone, with no level line. A time off screen: nothing.
+        b.set_peer_crosshair(&a, false);
+        assert!(b.peer_hover().is_some_and(|(px, py)| px == b.time.x(i as f64) as f32 && py.is_nan()));
+        let axis_x = b.plot_width() + 6.0;
+        assert!(!b.render(1_800_000_000_000).texts.iter().any(|t| t.x == axis_x && t.clip.is_none()), "no price label");
+        b.peer = Some((b.candles[0].open_time, price));
+        assert_eq!(b.peer_hover(), None);
+        // A time inside a bar is that bar: an hourly chart beside a four-hour one.
+        b.peer = Some((time + 40 * 60_000, None));
+        assert!(b.peer_hover().is_some_and(|(px, _)| px == b.time.x(i as f64) as f32));
+
+        // The pointer here outranks it, and off the chart there is none to share.
+        b.set_peer_crosshair(&a, true);
+        b.pointer_move(300.0, 100.0);
+        let own = ticks::crosshair_label(b.slot_time(b.slot_at(300.0).unwrap()).unwrap(), Some(HOUR), false);
+        assert!(b.render(1_800_000_000_000).texts.iter().any(|t| t.text == own));
+        let _ = b.render(1_800_000_000_000);
+        b.set_peer_crosshair(&a, true);
+        assert!(!b.dirty, "the same crosshair again asks for no paint");
+        a.pointer_leave();
+        b.set_peer_crosshair(&a, true);
+        assert!(b.peer.is_none() && b.dirty);
     }
 
     #[test]

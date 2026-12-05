@@ -326,6 +326,11 @@ impl ChartEngine {
         self.chart.pointer_leave();
     }
 
+    /// Show `from`'s crosshair here, at its time and — with `price` — its price.
+    pub fn set_peer_crosshair(&mut self, from: &ChartEngine, price: bool) {
+        self.chart.set_peer_crosshair(&from.chart, price);
+    }
+
     pub fn double_click(&mut self, x: f32, y: f32) {
         self.chart.double_click(x, y);
     }
