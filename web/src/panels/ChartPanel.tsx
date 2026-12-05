@@ -1277,7 +1277,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           <hr />
           <div class="rg" ref={magnetAnchor}>
             <button class="magnet" classList={{ on: magnet() !== 'off', strong: magnet() === 'strong' }} data-tip={MAGNET_TIP[magnet()]} onClick={toggleMagnet}>
-              <Icon name="magnet" />
+              <Icon name={magnetMode() === 'strong' ? 'magnetStrong' : 'magnet'} />
             </button>
             <button class="rg-more" aria-label="Weak or strong magnet" aria-haspopup="menu" aria-expanded={flyout()?.id === 'magnet'} onPointerDown={(e) => e.stopPropagation()} onClick={() => openFlyout('magnet', magnetAnchor)}>
               <Icon name="chevronRight" size={10} stroke={2.4} />
@@ -1289,7 +1289,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                 <For each={['weak', 'strong'] as const}>
                   {(mode) => (
                     <button role="menuitem" classList={{ on: magnetMode() === mode }} onClick={() => (setMagnet(mode), setFlyout(null))}>
-                      <Icon name="magnet" />
+                      <Icon name={mode === 'strong' ? 'magnetStrong' : 'magnet'} />
                       <span class="rf-name">{MAGNET_TIP[mode].split(' (')[0]}</span>
                     </button>
                   )}
