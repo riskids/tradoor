@@ -470,7 +470,7 @@ export function App() {
           <Icon name="pencil" size={14} />
         </button>
         <button class="item icon" classList={{ on: trainingOpen() }} aria-label="Training" data-tip="Paper trading at live prices" onClick={() => (setJournalOpen(false), setTrainingOpen(!trainingOpen()))}>
-          <Icon name="indicators" size={14} />
+          <Icon name="lineChart" size={14} />
         </button>
         <button class="item icon alerts-btn" aria-label="Alerts" data-tip="Price alerts" onClick={showAlertsPanel}>
           <Icon name="alarm" size={13} />
