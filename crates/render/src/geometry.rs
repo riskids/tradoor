@@ -69,8 +69,8 @@ pub fn distance_to_segment(p: Pt, a: Pt, b: Pt) -> f32 {
     (p.0 - (a.0 + t * dx)).hypot(p.1 - (a.1 + t * dy))
 }
 
-/// Distance to a rectangle's OUTLINE: a zone's interior is the chart showing
-/// through, and clicks inside it must still reach the candles.
+/// Distance to a rectangle's OUTLINE. A filled zone's inside is picked too:
+/// `drawings::distance` adds that.
 pub fn distance_to_rect(p: Pt, a: Pt, b: Pt) -> f32 {
     let (l, r, t, bo) = (a.0.min(b.0), a.0.max(b.0), a.1.min(b.1), a.1.max(b.1));
     distance_to_segment(p, (l, t), (r, t)).min(distance_to_segment(p, (r, t), (r, bo))).min(distance_to_segment(p, (r, bo), (l, bo))).min(distance_to_segment(p, (l, bo), (l, t)))

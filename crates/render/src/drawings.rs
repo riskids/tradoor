@@ -88,6 +88,10 @@ pub const MAX_POINTS: usize = 2000;
 const CIRCLE_PX: f32 = 11.0;
 /// The narrowest a position box is drawn, so a fresh one is never a sliver.
 const MIN_POSITION_WIDTH: f32 = 40.0;
+/// How far a filled zone's inside counts as from the pointer: under the pick
+/// tolerance, so the zone is caught, and over a line's width, so a line drawn
+/// across it is still the one picked.
+const BODY_HIT: f32 = 7.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Anchor {
@@ -429,9 +433,17 @@ impl Placed<'_> {
 /// Where the grab handles sit. For most kinds these are the anchors; a position
 /// has handles on its left edge for the three prices and one on the right for
 /// its width, and a channel's third handle rides the middle of its second line.
+/// A zone has TradingView's eight: its two anchors, the other two corners, then
+/// the middles of the edges at the second and first anchor's price, and at the
+/// first and second anchor's time.
 pub fn handles(d: &Placed<'_>) -> Vec<(f32, f32)> {
     match d.shape.kind {
         DrawingKind::Brush => Vec::new(),
+        DrawingKind::Rect if d.points.len() >= 2 => {
+            let (a, b) = (d.points[0], d.points[1]);
+            let m = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+            vec![a, b, (a.0, b.1), (b.0, a.1), (m.0, b.1), (m.0, a.1), (a.0, m.1), (b.0, m.1)]
+        }
         DrawingKind::Vrvp if d.points.len() >= 2 => {
             let y = d.profile.as_ref().map_or(d.points[0].1, |p| (d.y(p.rows[0].0) + d.y(p.rows[p.rows.len() - 1].1)) / 2.0);
             vec![(d.points[0].0, y), (d.points[1].0, y)]
@@ -589,15 +601,21 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
             }
         }
         (DrawingKind::Rect, Some(b), _) => {
-            if let Some(fill) = fill {
-                frame.rect(a.0.min(b.0), a.1.min(b.1), (b.0 - a.0).abs(), (b.1 - a.1).abs(), fill);
-            }
             let (l, r, t, btm) = (a.0.min(b.0), a.0.max(b.0), a.1.min(b.1), a.1.max(b.1));
+            // As TradingView extends it: the whole zone runs to the plot's edge,
+            // fill and all, and has no side there.
             let (l2, r2) = (if ext_left { plot.x } else { l }, if ext_right { plot.right() } else { r });
+            if let Some(fill) = fill {
+                frame.rect(l2, t, r2 - l2, btm - t, fill);
+            }
             stroke(frame, (l2, t), (r2, t), width, color, dash);
             stroke(frame, (l2, btm), (r2, btm), width, color, dash);
-            stroke(frame, (l, t), (l, btm), width, color, dash);
-            stroke(frame, (r, t), (r, btm), width, color, dash);
+            if !ext_left {
+                stroke(frame, (l, t), (l, btm), width, color, dash);
+            }
+            if !ext_right {
+                stroke(frame, (r, t), (r, btm), width, color, dash);
+            }
             if style.middle {
                 stroke(frame, (l2, (t + btm) / 2.0), (r2, (t + btm) / 2.0), width.min(1.0), color, Dash::Dashed);
             }
@@ -959,6 +977,19 @@ pub fn distance(d: &Placed<'_>, cursor: (f32, f32), plot: Rect) -> f32 {
             _ => f32::INFINITY,
         },
         DrawingKind::Circle => ((cursor.0 - d.points[0].0).hypot(cursor.1 - d.points[0].1) - CIRCLE_PX).max(0.0),
+        // A zone is caught by its outline, and by its inside while it is filled.
+        DrawingKind::Rect if d.points.len() >= 2 => {
+            let (a, b) = (d.points[0], d.points[1]);
+            let (l, r) = (if ext_left { plot.x } else { a.0.min(b.0) }, if ext_right { plot.right() } else { a.0.max(b.0) });
+            // How far past the nearest side, negative inside. ponytail: square
+            // at the corners, not round; a hypot when a pixel there matters.
+            let out = (l - cursor.0).max(cursor.0 - r).max(a.1.min(b.1) - cursor.1).max(cursor.1 - a.1.max(b.1));
+            if out < 0.0 && style.fill_on.unwrap_or(true) {
+                BODY_HIT.min(-out)
+            } else {
+                out.abs()
+            }
+        }
         _ => distance_to_drawing(kind, &d.points, cursor, &FIB_LEVELS),
     }
 }
