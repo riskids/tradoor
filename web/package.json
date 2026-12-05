@@ -25,7 +25,7 @@
     {
       "name": "engine wasm",
       "path": "dist/assets/*.wasm",
-      "limit": "182.8 kB",
+      "limit": "183 kB",
       "gzip": true
     }
   ],

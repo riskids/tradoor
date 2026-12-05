@@ -2428,6 +2428,15 @@ impl Chart {
                 p[0].time = left;
                 p[1].time = right;
                 p[2].time = right;
+            } else if shape.kind == DrawingKind::Rect && index >= 2 && shape.points.len() == 2 {
+                // A zone's other corners take one anchor's time and the other's
+                // price; an edge's middle moves that edge alone (drawings::handles).
+                if index != 4 && index != 5 {
+                    shape.points[index & 1].time = anchor.time;
+                }
+                if index < 6 {
+                    shape.points[!index & 1].price = anchor.price;
+                }
             } else {
                 // Shift keeps a line level with its other end.
                 if shift && index < 2 && matches!(shape.kind, DrawingKind::Trendline | DrawingKind::Channel | DrawingKind::Measure | DrawingKind::Fib) {
@@ -4000,6 +4009,44 @@ mod tests {
         c.set_selected(None);
         c.drawings[0].style = DrawingStyle::from_pairs([("alwaysStats", "1")]);
         assert!(figures(&mut c), "or always, when asked");
+    }
+
+    #[test]
+    fn a_zone_reshapes_by_eight_handles_and_is_picked_by_its_fill() {
+        let mut c = chart();
+        let a = c.anchor_at(200.0, 150.0).unwrap();
+        let b = c.anchor_at(400.0, 250.0).unwrap();
+        let line = DrawingShape::new(Some(2), DrawingKind::Trendline, vec![c.anchor_at(250.0, 200.0).unwrap(), c.anchor_at(350.0, 200.0).unwrap()]);
+        c.set_drawings(vec![line, DrawingShape::new(Some(1), DrawingKind::Rect, vec![a, b])]);
+        assert_eq!(c.drawing_at(300.0, 170.0), Some(1), "a filled zone is picked inside");
+        assert_eq!(c.drawing_at(300.0, 203.0), Some(2), "a line across it is still picked over it");
+        assert_eq!(c.drawing_at(300.0, 300.0), None, "not outside it");
+        c.drawings[1].style = DrawingStyle::from_pairs([("fillOn", "0")]);
+        assert_eq!(c.drawing_at(300.0, 170.0), None, "an unfilled one only by its outline");
+        assert_eq!(c.drawing_at(300.0, 151.0), Some(1));
+        c.drawings[1].style = DrawingStyle::from_pairs([("extendRight", "1")]);
+        assert_eq!(c.drawing_at(600.0, 170.0), Some(1), "an extended one out to the plot's edge");
+
+        c.set_selected(Some(1));
+        let handles = drawings::handles(&c.place(&c.drawings[1], false).unwrap());
+        assert_eq!(handles.len(), 8);
+        let drag = |c: &mut Chart, i: usize, dx: f32, dy: f32| {
+            let (x, y) = drawings::handles(&c.place(&c.drawings[1], false).unwrap())[i];
+            c.pointer_down(x, y, 0);
+            c.pointer_move(x + dx, y + dy);
+            c.pointer_up(x + dx, y + dy);
+            c.drawings[1].points.clone()
+        };
+        // The middle of the first anchor's edge: that edge's price, nothing else.
+        let p = drag(&mut c, 5, 30.0, -40.0);
+        assert!(p[0].price > a.price && p[0].time == a.time && p[1] == b, "{p:?}");
+        // The middle of the second anchor's side: that side's time, nothing else.
+        let q = drag(&mut c, 7, 50.0, 30.0);
+        assert!(q[1].time > b.time && q[1].price == b.price && q[0] == p[0], "{q:?}");
+        // The corner at the first anchor's time and the second's price moves both.
+        let r = drag(&mut c, 2, -40.0, 30.0);
+        assert!(r[0].time < a.time && r[1].price < b.price, "{r:?}");
+        assert_eq!((r[0].price, r[1].time), (q[0].price, q[1].time), "the opposite corner stays put");
     }
 
     #[test]
