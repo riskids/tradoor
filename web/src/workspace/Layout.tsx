@@ -298,7 +298,7 @@ function zoneAt(e: DragEvent, el: HTMLElement): DropZone {
   return edge === y ? 'top' : 'bottom';
 }
 
-const RAIL_ICON: Record<PanelType, IconName> = { chart: 'path', watchlist: 'list', tpo: 'vrvp', values: 'info', liquidations: 'droplet', flow: 'indicators', signals: 'send', alerts: 'alarm' };
+const RAIL_ICON: Record<PanelType, IconName> = { chart: 'path', watchlist: 'list', tpo: 'profile', values: 'info', liquidations: 'droplet', flow: 'lineChart', signals: 'send', alerts: 'alarm' };
 
 function TabsView(props: { node: TabsNode }) {
   const [zone, setZone] = createSignal<DropZone | null>(null);

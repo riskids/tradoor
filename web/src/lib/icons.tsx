@@ -1,4 +1,4 @@
-/** Stroke icons, drawn on a 24-unit grid in the current text colour. Drawing tools follow TradingView's: a ring on each anchor. */
+/** Stroke icons, drawn on a 24-unit grid in the current text colour. Tools TradingView also has are redrawn by hand after its icons (a ring on each anchor), not copied from its files. */
 
 /** A ring of radius 2, drawn from its left edge: the anchor point of a drawing tool. */
 const O = 'a2 2 0 1 0 4 0 2 2 0 1 0-4 0';
@@ -19,12 +19,12 @@ const PATHS = {
   fib: `M3 5h14M3 9.5h18M3 14.5h18M7 19h14M17 5${O}M3 19${O}`,
   channel: `M7 12l8-6M7 20l14-9M3 13${O}M15 5${O}`,
   magnet: 'M5 4h4v8a3 3 0 0 0 6 0V4h4v8a7 7 0 0 1-14 0zM5 8h4M15 8h4',
-  text: 'M5 5h14M12 5v14M9 19h6',
-  measure: 'M4 17L17 4l3 3L7 20zM8 13l2 2M11 10l2 2M14 7l2 2',
+  text: 'M5 8V5h14v3M12 5v14M9 19h6',
+  measure: 'M3 16.5L16.5 3 21 7.5 7.5 21zM5.25 14.25l1.2 1.2M7.5 12l2 2M9.75 9.75l1.2 1.2M12 7.5l2 2M14.25 5.25l1.2 1.2',
   long: `M5 13V4h14v9M5 17v3h14v-3M7 15h10M3 15${O}M17 15${O}`,
   short: `M5 11v9h14v-9M5 7V4h14v3M7 9h10M3 9${O}M17 9${O}`,
-  brush: 'M4 20c3 0 4-1.5 4-4a3 3 0 0 1 3-3M11 13l8-8 1.5 1.5-8 8z',
-  trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
+  brush: 'M3 20h7.5a4 4 0 1 0-3.9-4.9C6 17.3 4.7 18.9 3 20zM13.5 13l7-8.5',
+  trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5',
   eraser: 'M9 20h11M4 15l9-9 6 6-8 8H9z',
   eye: 'M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z',
   eyeOff: 'M3 3l18 18M10.6 6.1A10 10 0 0 1 12 6c6.5 0 10 6 10 6a17 17 0 0 1-3 3.6M6.5 7.6C3.8 9.2 2 12 2 12s3.5 6 10 6a9.7 9.7 0 0 0 4.5-1.1',
@@ -35,12 +35,14 @@ const PATHS = {
   search: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM20 20l-4.8-4.8',
   chevron: 'M6 9l6 6 6-6',
   chevronRight: 'M9 6l6 6-6 6',
-  vrvp: 'M4 4v16M4 6h9M4 10h14M4 14h7M4 18h11',
+  vrvp: `M5 3v14M19 7v14M5 6h7M5 10h11M5 14h5M3 19${O}M17 5${O}`,
+  profile: 'M4 4v16M4 6h9M4 10h14M4 14h7M4 18h11',
+  lineChart: 'M3 17l5-6 4 3 8-9M3 21h18',
   splitRight: 'M4 5h16v14H4zM12 5v14',
   splitDown: 'M4 5h16v14H4zM4 12h16',
   settings: 'M7.7 4.3h8.6l4.3 7.7-4.3 7.7H7.7L3.4 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
   command: 'M4 7l5 5-5 5M11 17h9',
-  indicators: 'M3 17l5-6 4 3 8-9M3 21h18',
+  indicators: 'M14.5 6.5a2.5 2.5 0 0 0-5 0v11a2.5 2.5 0 0 1-5 0M6.5 10H13M14.5 14.5l5 5M19.5 14.5l-5 5',
   reset: 'M4 12a8 8 0 1 0 2.3-5.7M4 4v5h5',
   link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
   server: 'M4 4h16v6H4zM4 14h16v6H4zM7 7h4M7 17h4',
