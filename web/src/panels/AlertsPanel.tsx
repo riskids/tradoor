@@ -8,6 +8,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'so
 import { setOverlay } from '../app/ui';
 import { lastPrice } from '../engine/client';
 import { conditionLabel, CONDITIONS, rose } from '../lib/alert-rules';
+import { DURATIONS, playSound, SOUNDS, stopSound } from '../lib/alert-sounds';
 import { stateLabel } from '../lib/alert-state';
 import {
   alertState,
@@ -17,6 +18,7 @@ import {
   deleteAlert,
   digitsFor,
   editAlert,
+  lastNotify,
   markLogSeen,
   openMarket,
   restartAlert,
@@ -25,7 +27,7 @@ import {
   titleOf,
   unread,
 } from '../lib/alerts';
-import { api, errorText, type Alert, type AlertCondition } from '../lib/api';
+import { api, errorText, type Alert, type AlertCondition, type AlertNotify } from '../lib/api';
 import { useDismiss } from '../lib/dismiss';
 import { ExchangeLogo, exchangeOfVenue } from '../lib/exchanges';
 import { formatPrice } from '../lib/format';
@@ -55,6 +57,8 @@ interface Form {
   expiry: string;
   /** The expiry `keep` keeps. */
   expiresAt: number | null;
+  /** TradingView's Notifications: how it tells the reader it fired. */
+  notify: AlertNotify;
 }
 
 /** Hours from now an alert may be set to expire in, and how each reads. */
@@ -125,9 +129,12 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
   // everything that fires goes nowhere: the panel says so rather than keeping
   // the quiet to itself.
   const [telegramMissing, setTelegramMissing] = createSignal(false);
+  // Whether there is a bot at all: only then does an alert have a Telegram to opt out of.
+  const [telegramOn, setTelegramOn] = createSignal(false);
   const readTelegram = async () => {
     try {
       const state = await api.telegram();
+      setTelegramOn(state.enabled);
       setTelegramMissing(state.enabled && state.chats.length === 0);
     } catch {
       setTelegramMissing(false);
@@ -144,14 +151,19 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
     const market = marketOf(chart);
     const p = lastPrice(chart.id);
     const price = p && p.market === market ? formatPrice(p.price, digitsFor(market, p.price)).replaceAll(',', '') : '';
-    setForm({ id: null, market, condition: 'crossing', price, message: '', everyTime: false, expiry: '', expiresAt: null });
+    setForm({ id: null, market, condition: 'crossing', price, message: '', everyTime: false, expiry: '', expiresAt: null, notify: lastNotify() ?? {} });
   };
   // An expiry still ahead is kept unless changed; one already past is dropped.
   const formOf = (a: Alert, id: number | null): Form => {
     const ahead = a.expiresAt != null && a.expiresAt > Date.now();
-    return { id, market: a.market, condition: a.condition, price: String(a.price), message: a.message ?? '', everyTime: !!a.everyTime, expiry: ahead ? 'keep' : '', expiresAt: ahead ? a.expiresAt : null };
+    return { id, market: a.market, condition: a.condition, price: String(a.price), message: a.message ?? '', everyTime: !!a.everyTime, expiry: ahead ? 'keep' : '', expiresAt: ahead ? a.expiresAt : null, notify: a.notify ?? {} };
   };
   const edit = (a: Alert) => setForm(formOf(a, a.id));
+  const closeForm = () => (stopSound(), setForm(null));
+  const setNotify = (patch: AlertNotify) => {
+    const f = form();
+    if (f) setForm({ ...f, notify: { ...f.notify, ...patch } });
+  };
   /** TradingView's Clone: a new alert set as this one is, to change before it is made. */
   const clone = (a: Alert) => setForm(formOf(a, null));
 
@@ -172,11 +184,11 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
     }
     const atPrice = marketPrice(f.market);
     const expiresAt = f.expiry === '' ? null : f.expiry === 'keep' ? f.expiresAt : Date.now() + Number(f.expiry) * 3_600_000;
-    const timing = { everyTime: f.everyTime, expiresAt };
+    const timing = { everyTime: f.everyTime, expiresAt, notify: f.notify };
     try {
       if (f.id === null) await createAlert(f.market, f.condition, price, f.message.trim() || null, atPrice, timing);
       else await editAlert(f.id, { condition: f.condition, price, message: f.message.trim() || null, atPrice, ...timing });
-      setForm(null);
+      closeForm();
     } catch (e) {
       failed(f.id === null ? 'Alert not created' : 'Alert not saved')(e);
     }
@@ -321,8 +333,45 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
               Message
               <input placeholder="Optional" maxLength={280} value={f().message} onInput={(e) => setForm({ ...f(), message: e.currentTarget.value })} />
             </label>
+            <label>
+              Sound
+              <span class="al-sound">
+                <select aria-label="Sound" value={f().notify.sound ?? SOUNDS[0]!.id} onChange={(e) => (setNotify({ sound: e.currentTarget.value }), playSound(e.currentTarget.value))}>
+                  <option value="none">None</option>
+                  <For each={SOUNDS}>{(s) => <option value={s.id}>{s.label}</option>}</For>
+                </select>
+                <button type="button" class="tb" disabled={f().notify.sound === 'none'} data-tip="Play the sound" aria-label="Play the sound" onClick={() => playSound(f().notify.sound)}>
+                  ▶
+                </button>
+              </span>
+            </label>
+            <label>
+              Play for
+              <select disabled={f().notify.sound === 'none'} value={f().notify.soundSecs ?? 0} onChange={(e) => setNotify({ soundSecs: Number(e.currentTarget.value) })}>
+                <For each={DURATIONS}>{([secs, label]) => <option value={secs}>{label}</option>}</For>
+              </select>
+            </label>
+            <div class="al-field" role="group" aria-label="Notifications">
+              Notify
+              <span class="al-checks">
+                <label data-tip="A notice in the corner of the page">
+                  <input type="checkbox" checked={f().notify.popup !== false} onChange={(e) => setNotify({ popup: e.currentTarget.checked })} />
+                  Pop-up
+                </label>
+                <label data-tip="A notification from the system when this tab is out of sight. The browser asks for permission once.">
+                  <input type="checkbox" checked={f().notify.push !== false} onChange={(e) => setNotify({ push: e.currentTarget.checked })} />
+                  Push notification
+                </label>
+                <Show when={telegramOn()}>
+                  <label data-tip="A message to the chats linked in Settings, sent with no tab open too">
+                    <input type="checkbox" checked={f().notify.telegram !== false} onChange={(e) => setNotify({ telegram: e.currentTarget.checked })} />
+                    Telegram
+                  </label>
+                </Show>
+              </span>
+            </div>
             <div class="al-form-actions">
-              <button type="button" class="tb" onClick={() => setForm(null)}>
+              <button type="button" class="tb" onClick={closeForm}>
                 Cancel
               </button>
               <button type="submit" class="tb on">

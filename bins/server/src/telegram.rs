@@ -590,6 +590,10 @@ fn condition_label(condition: &str) -> &str {
 /// Tell the reader an alert fired, if they linked a chat for it.
 pub async fn notify_fired(telegram: Option<&Arc<Telegram>>, owner: &str, alert: &tokio_postgres::Row, value: f64, at: i64, approach: Option<f64>) {
     let Some(telegram) = telegram else { return };
+    // An alert told not to send to Telegram stays out of the chats.
+    if !crate::alerts::wants_telegram(&alert.get::<_, Value>(13)) {
+        return;
+    }
     let (market, condition): (String, String) = (alert.get(1), alert.get(2));
     let (level, note, start): (f64, Option<String>, Option<f64>) = (alert.get(3), alert.get(4), alert.get(9));
     let from = start.or(approach);

@@ -11,7 +11,7 @@
  */
 import { createEffect, createRoot, createSignal } from 'solid-js';
 import { createStore, produce } from 'solid-js/store';
-import { api, catalog, errorText, type Alert, type AlertCondition, type AlertLog, type AlertStyle, type Catalog } from './api';
+import { api, catalog, errorText, type Alert, type AlertCondition, type AlertLog, type AlertNotify, type AlertStyle, type Catalog } from './api';
 import { alertTitle, fires, mayFire, rose } from './alert-rules';
 import { watchDay } from './day-feed';
 import { formatPrice, priceDecimals } from './format';
@@ -91,21 +91,29 @@ function upsert(alert: Alert): void {
  * drawn in it too, so a reader who likes theirs red need not say so each time.
  */
 const LAST_STYLE = 'alert-style';
-function lastStyle(): AlertStyle | undefined {
-  const s = readJson(LAST_STYLE);
-  return s && typeof s === 'object' && !Array.isArray(s) ? (s as AlertStyle) : undefined;
+/** How the last alert saved from the form tells the reader it fired: the next one starts from it, as on TradingView. */
+const LAST_NOTIFY = 'alert-notify';
+function kept<T>(key: string): T | undefined {
+  const s = readJson(key);
+  return s && typeof s === 'object' && !Array.isArray(s) ? (s as T) : undefined;
 }
+export const lastNotify = (): AlertNotify | undefined => kept(LAST_NOTIFY);
+const keepNotify = (n?: AlertNotify) => n && writePref(LAST_NOTIFY, JSON.stringify(n));
 
-export async function createAlert(market: string, condition: AlertCondition, price: number, message: string | null = null, atPrice?: number, timing: { everyTime?: boolean; expiresAt?: number | null } = {}): Promise<Alert> {
+export async function createAlert(market: string, condition: AlertCondition, price: number, message: string | null = null, atPrice?: number, timing: { everyTime?: boolean; expiresAt?: number | null; notify?: AlertNotify } = {}): Promise<Alert> {
   askNotifications();
-  const { alert } = await api.createAlert({ market, condition, price, message, atPrice, style: lastStyle(), ...timing });
+  keepNotify(timing.notify);
+  const { alert } = await api.createAlert({ market, condition, price, message, atPrice, style: kept(LAST_STYLE), notify: lastNotify(), ...timing });
   ensurePanel();
   upsert(alert);
   changed();
   return alert;
 }
 
-export async function editAlert(id: number, patch: { price?: number; condition?: AlertCondition; message?: string | null; atPrice?: number; everyTime?: boolean; expiresAt?: number | null }): Promise<void> {
+export async function editAlert(id: number, patch: { price?: number; condition?: AlertCondition; message?: string | null; atPrice?: number; everyTime?: boolean; expiresAt?: number | null; notify?: AlertNotify }): Promise<void> {
+  // Saved from the form, where a push notification may just have been asked for.
+  if (patch.notify) askNotifications();
+  keepNotify(patch.notify);
   const { alert } = await api.updateAlert(id, patch);
   upsert(alert);
   changed();
@@ -198,37 +206,17 @@ function askNotifications(): void {
   void Notification.requestPermission().catch(() => {});
 }
 
-let audio: AudioContext | null = null;
-/** Two short tones, as TradingView's default alert sound. */
-function chime(): void {
-  try {
-    audio ??= new AudioContext();
-    const ctx = audio;
-    for (const [at, freq] of [[0, 880], [0.18, 1175]] as const) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.frequency.value = freq;
-      gain.gain.setValueAtTime(0.0001, ctx.currentTime + at);
-      gain.gain.exponentialRampToValueAtTime(0.15, ctx.currentTime + at + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + at + 0.16);
-      osc.connect(gain).connect(ctx.destination);
-      osc.start(ctx.currentTime + at);
-      osc.stop(ctx.currentTime + at + 0.17);
-    }
-  } catch {
-    // No sound where the browser has none to give.
-  }
-}
-
 function announce(a: Alert, value: number, from: number | null): void {
   const title = titleOf(a);
   // Without the price it was set from, the price it came from says the way.
   const way = rose(a.condition, a.price, a.startPrice ?? from);
   const body = `${a.message ? `${a.message} · ` : ''}price ${formatPrice(value, digitsFor(a.market, value))}`;
-  toast({ tone: 'alert', title, body, way, action: () => openMarket(a.market) }, 30_000);
-  chime();
+  // Each alert says how it tells: a pop-up, a sound, a system notification.
+  const how = a.notify ?? {};
+  if (how.popup !== false) toast({ tone: 'alert', title, body, way, action: () => openMarket(a.market) }, 30_000);
+  void import('./alert-sounds').then((m) => m.playSound(how.sound, how.soundSecs));
   // A notice from the system too when the page is out of sight.
-  if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.hidden) {
+  if (how.push !== false && typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.hidden) {
     try {
       const n = new Notification(title, { body, tag: `tradoor-alert-${a.id}` });
       n.onclick = () => {
