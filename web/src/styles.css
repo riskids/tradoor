@@ -777,7 +777,11 @@ table.venues tr.off td { color: var(--dim); }
 .al-bulk button.del:hover { color: var(--bear); }
 .al-form { display: grid; gap: 6px; margin: 4px 8px 6px; padding: 8px; border: 1px solid var(--border); background: var(--surface-2); font-size: 11px; }
 .al-form-title { display: flex; align-items: center; gap: 4px; color: var(--muted); }
-.al-form label { display: grid; grid-template-columns: 70px minmax(0, 1fr); align-items: center; gap: 6px; color: var(--muted); }
+.al-form label, .al-field { display: grid; grid-template-columns: 70px minmax(0, 1fr); align-items: center; gap: 6px; color: var(--muted); }
+.al-sound { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; }
+.al-checks { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.al-form .al-checks label { display: flex; gap: 4px; color: var(--text); }
+.al-checks input { margin: 0; accent-color: var(--primary); }
 .al-form input, .al-form select { min-width: 0; padding: 3px 6px; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); outline: none; }
 .al-form input:focus, .al-form select:focus { border-color: var(--primary); }
 .al-form-actions { display: flex; justify-content: flex-end; gap: 6px; }

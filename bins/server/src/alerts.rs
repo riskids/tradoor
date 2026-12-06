@@ -24,14 +24,14 @@ const MAX_MESSAGE: usize = 280;
 /// The soonest an "every time" alert fires again: TradingView's once a minute.
 pub const EVERY_MS: i64 = 60_000;
 
-const COLUMNS: &str = "id, market, condition, price, message, active, created_at, triggered_at, trigger_price, start_price, style, every_time, expires_at";
+const COLUMNS: &str = "id, market, condition, price, message, active, created_at, triggered_at, trigger_price, start_price, style, every_time, expires_at, notify";
 
 fn row_json(r: &tokio_postgres::Row) -> Value {
     json!({
         "id": r.get::<_, i64>(0), "market": r.get::<_, String>(1), "condition": r.get::<_, String>(2), "price": r.get::<_, f64>(3),
         "message": r.get::<_, Option<String>>(4), "active": r.get::<_, bool>(5), "createdAt": r.get::<_, i64>(6),
         "triggeredAt": r.get::<_, Option<i64>>(7), "triggerPrice": r.get::<_, Option<f64>>(8), "startPrice": r.get::<_, Option<f64>>(9),
-        "style": r.get::<_, Value>(10), "everyTime": r.get::<_, bool>(11), "expiresAt": r.get::<_, Option<i64>>(12),
+        "style": r.get::<_, Value>(10), "everyTime": r.get::<_, bool>(11), "expiresAt": r.get::<_, Option<i64>>(12), "notify": r.get::<_, Value>(13),
     })
 }
 
@@ -110,6 +110,38 @@ pub fn style(v: &Value) -> Result<Value, String> {
     Ok(Value::Object(out))
 }
 
+/// How the alert tells the reader it fired, as TradingView's Notifications tab:
+/// `{popup?, push?, telegram?: bool, sound?: "none" | a sound's id, soundSecs?:
+/// 0–60}`. What is left out is on, with the page's default sound played once —
+/// what every alert before this did — and nothing else is kept. The page plays
+/// the sound and shows the pop-up and the system notification; `telegram` is
+/// the one this server reads (`wants_telegram`).
+pub fn notify(v: &Value) -> Result<Value, String> {
+    let n = v.as_object().ok_or("notify must be an object")?;
+    let mut out = serde_json::Map::new();
+    for key in ["popup", "push", "telegram"] {
+        if let Some(on) = n.get(key).filter(|on| !on.is_null()) {
+            out.insert(key.into(), Value::Bool(on.as_bool().ok_or_else(|| format!("notify.{key} must be true or false"))?));
+        }
+    }
+    if let Some(s) = n.get("sound").filter(|s| !s.is_null()) {
+        // The page owns the list of sounds and plays its default for a name it
+        // does not know, so only the shape is held to here.
+        let id = s.as_str().filter(|s| (1..=24).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'));
+        out.insert("sound".into(), Value::String(id.ok_or("notify.sound must be a sound's id or none")?.into()));
+    }
+    if let Some(d) = n.get("soundSecs").filter(|d| !d.is_null()) {
+        let secs = d.as_f64().filter(|d| (0.0..=60.0).contains(d)).ok_or("notify.soundSecs must be from 0 to 60")?;
+        out.insert("soundSecs".into(), json!(secs));
+    }
+    Ok(Value::Object(out))
+}
+
+/// Whether an alert's `notify` lets it reach Telegram: it does unless told not to.
+pub fn wants_telegram(notify: &Value) -> bool {
+    notify.get("telegram") != Some(&Value::Bool(false))
+}
+
 /// TradingView's "Trigger": `everyTime` true keeps the alert active after it
 /// fires, to fire again a minute on at the soonest; false is "Only once".
 /// `None` when the body does not say.
@@ -159,6 +191,10 @@ pub async fn create(State(state): State<AppState>, headers: HeaderMap, Json(body
     let now = now_ms();
     let every = every_time(body.get("everyTime")).map_err(ApiError::bad_request)?.unwrap_or(false);
     let expiry = expires_at(body.get("expiresAt"), now).map_err(ApiError::bad_request)?.flatten();
+    let notify = match body.get("notify") {
+        None | Some(Value::Null) => json!({}),
+        Some(n) => notify(n).map_err(ApiError::bad_request)?,
+    };
     let client = state.pool.get().await?;
     let held: i64 = client.query_one("SELECT count(*) FROM alert WHERE owner = $1", &[&owner]).await?.get(0);
     if held >= MAX_PER_OWNER {
@@ -166,8 +202,8 @@ pub async fn create(State(state): State<AppState>, headers: HeaderMap, Json(body
     }
     let row = client
         .query_one(
-            &format!("INSERT INTO alert (owner, market, condition, price, message, created_at, start_price, style, every_time, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING {COLUMNS}"),
-            &[&owner, &input.market, &input.condition, &input.price, &input.message, &now, &input.at_price, &input.style, &every, &expiry],
+            &format!("INSERT INTO alert (owner, market, condition, price, message, created_at, start_price, style, every_time, expires_at, notify) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING {COLUMNS}"),
+            &[&owner, &input.market, &input.condition, &input.price, &input.message, &now, &input.at_price, &input.style, &every, &expiry, &notify],
         )
         .await?;
     Ok((StatusCode::CREATED, Json(json!({ "alert": row_json(&row) }))))
@@ -222,6 +258,7 @@ pub async fn record_trigger(
 /// `{price?, condition?, message?}` edits it (and restarts it, as TradingView does);
 /// `{everyTime?, expiresAt?}` set how often it fires and when it stops by itself;
 /// `{style}` restyles its line and leaves it as it was;
+/// `{notify}` sets how it tells the reader it fired (see `notify`);
 /// `{active: true}` restarts a stopped one and `{active: false}` stops it; `{triggered: {value}}` records a trigger
 /// — the alert stops and the log gains a line.
 pub async fn update(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<i64>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
@@ -259,6 +296,10 @@ pub async fn update(State(state): State<AppState>, headers: HeaderMap, Path(id):
         Some(v) => style(v).map_err(ApiError::bad_request)?,
         None => row.get(10),
     };
+    let new_notify = match b.get("notify") {
+        Some(v) => notify(v).map_err(ApiError::bad_request)?,
+        None => row.get(13),
+    };
     let restart = b.get("active") == Some(&Value::Bool(true)) || b.contains_key("price") || b.contains_key("condition");
     let stop = b.get("active") == Some(&Value::Bool(false));
     let active = if stop { false } else { restart || row.get::<_, bool>(5) };
@@ -276,12 +317,12 @@ pub async fn update(State(state): State<AppState>, headers: HeaderMap, Path(id):
     let updated = client
         .query_one(
             &format!(
-                "UPDATE alert SET price = $3, condition = $4, message = $5, active = $6, start_price = $8, style = $9, every_time = $10, expires_at = $11,
+                "UPDATE alert SET price = $3, condition = $4, message = $5, active = $6, start_price = $8, style = $9, every_time = $10, expires_at = $11, notify = $12,
                         triggered_at = CASE WHEN $7 THEN NULL ELSE triggered_at END,
                         trigger_price = CASE WHEN $7 THEN NULL ELSE trigger_price END
                  WHERE id = $1 AND owner = $2 RETURNING {COLUMNS}"
             ),
-            &[&id, &owner, &new_price, &new_condition, &new_message, &active, &restart, &start, &new_style, &new_every, &new_expiry],
+            &[&id, &owner, &new_price, &new_condition, &new_message, &active, &restart, &start, &new_style, &new_every, &new_expiry, &new_notify],
         )
         .await?;
     Ok(Json(json!({ "alert": row_json(&updated) })))
@@ -357,6 +398,21 @@ mod tests {
         assert!(style(&json!({ "dash": "wavy" })).is_err());
         assert!(style(&json!({ "width": 9 })).is_err(), "no wider than four");
         assert!(style(&json!("solid")).is_err(), "an object, not a word");
+    }
+
+    #[test]
+    fn a_notify_keeps_what_tells_the_reader_and_refuses_the_rest() {
+        let ok = notify(&json!({ "popup": false, "push": true, "telegram": false, "sound": "alarm", "soundSecs": 10, "extra": "dropped" })).unwrap();
+        assert_eq!(ok, json!({ "popup": false, "push": true, "telegram": false, "sound": "alarm", "soundSecs": 10.0 }), "only the known keys");
+        assert_eq!(notify(&json!({})).unwrap(), json!({}), "empty is everything on, as alerts were before");
+        assert_eq!(notify(&json!({ "sound": null, "popup": null })).unwrap(), json!({}), "a null clears a setting");
+        assert_eq!(notify(&json!({ "sound": "none" })).unwrap(), json!({ "sound": "none" }), "silent");
+        assert!(notify(&json!({ "popup": "yes" })).unwrap_err().contains("popup"));
+        assert!(notify(&json!({ "sound": "https://x/a.mp3" })).is_err(), "an id, not an address");
+        assert!(notify(&json!({ "sound": "" })).is_err());
+        assert!(notify(&json!({ "soundSecs": 600 })).is_err(), "no longer than a minute");
+        assert!(notify(&json!([true])).is_err(), "an object, not a list");
+        assert!(wants_telegram(&json!({})) && wants_telegram(&json!({ "telegram": true })) && !wants_telegram(&json!({ "telegram": false })));
     }
 
     #[test]
