@@ -489,7 +489,7 @@ fn zscore_series(src: &Series, len: usize) -> Series {
 /// the `STUDIES` entry: `[src, calc, m1, m2, m3, l1, l2, l3, smaLen, relLen,
 /// zLen, imb1, vimb1, pimb1, imb2, vimb2, pimb2]`; multipliers (`m*`, `vimb*`,
 /// `pimb*`) are tenths, the catalog's parameters being ints only.
-// ponytail: alertcondition not ported; add via the server's alert engine when wanted.
+// Pine's alertcondition is the chart's `alert_closed_bar`, read off `bar_colors`.
 fn volume_candle(candles: &[Candle], params: [usize; 17]) -> (Vec<StudyLine>, Vec<StudyMarker>, Vec<Option<&'static str>>) {
     let n = candles.len();
     let [src, calc, m1, m2, m3, l1, l2, l3, sma_len, rel_len, z_len, imb1_on, vimb1, pimb1, imb2_on, vimb2, pimb2] = params;

@@ -729,6 +729,9 @@ class Slot {
         if (this.candlesIn) {
           this.closed = concatCols([this.closed, barCols([done])]);
           this.pushCandles();
+          // The one place a bar closes as it happens: history loaded later tells nothing.
+          this.engine.alert_closed_bar();
+          this.flushEvents();
         }
       }
       if (this.candlesIn) this.confirm(prev.time);
