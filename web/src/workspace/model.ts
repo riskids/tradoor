@@ -102,7 +102,8 @@ export interface ChartPanelState extends PanelBase {
    *  an empty colour or width keeps the line's own. A line paired as a band
    *  (`StudyMeta.lines[].fill`) also takes a `"{studyId}/{lineKey}.fill"` key,
    *  its value just a colour (`#rrggbbaa` for opacity) — width and hidden are
-   *  ignored there. See `serializeStudyStyles`. */
+   *  ignored there. A `"{studyId}/{lineKey}.alert"` key valued `1` tells when
+   *  a bar closes at that level (Volume Candle). See `serializeStudyStyles`. */
   studyStyles: Record<string, string>;
   /** Profiles expanded, merged and split by hand, `e=t,t;m=t;s=t`; see lib/tpo-edits. */
   tpoEdits: string;
@@ -355,7 +356,8 @@ function readPanel(id: string, raw: unknown): Panel | null {
     }
     if (isObj(raw.studyStyles)) {
       for (const [k, v] of Object.entries(raw.studyStyles).slice(0, 200)) {
-        if (k.length <= 80 && typeof v === 'string' && v.length <= 40) p.studyStyles[k] = v;
+        // 96: Volume Candle's longest id is 66 characters, `/lvl3_down.alert` 16 more.
+        if (k.length <= 96 && typeof v === 'string' && v.length <= 40) p.studyStyles[k] = v;
       }
     }
     if (typeof raw.tpoEdits === 'string' && raw.tpoEdits.length <= 4_000 && /^[0-9es=m;,-]*$/.test(raw.tpoEdits)) p.tpoEdits = raw.tpoEdits;

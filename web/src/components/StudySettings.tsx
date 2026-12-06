@@ -8,6 +8,7 @@ import { createResource, createSignal, For, onMount, Show } from 'solid-js';
 import { studyCatalog } from '../engine/client';
 import type { StudyDefinition, StudyMeta } from '../engine/protocol';
 import { errorText } from '../lib/api';
+import { Icon } from '../lib/icons';
 import { ColorPicker } from './ColorPicker';
 
 const WIDTHS = [1, 2, 3, 4];
@@ -63,6 +64,16 @@ export function StudySettings(props: {
     const next = { ...styles() };
     if (patch.color !== undefined) next[key] = `${patch.color},,`;
     else if (patch.on === false) next[key] = `${FILL_OFF},,`;
+    else delete next[key];
+    setStyles(next);
+    props.onPreview(next);
+  };
+
+  /** A line's alert has its own key — `"{studyId}/{lineKey}.alert"`, `1` while on, absent while off. */
+  const setAlert = (lineId: string, on: boolean) => {
+    const key = `${props.study.id}/${lineId.split(':').pop()}.alert`;
+    const next = { ...styles() };
+    if (on) next[key] = '1';
     else delete next[key];
     setStyles(next);
     props.onPreview(next);
@@ -139,6 +150,7 @@ export function StudySettings(props: {
               const key = `${props.study.id}/${lineKey}`;
               const s = () => styleOf(styles(), key);
               const f = () => fillOf(styles(), key);
+              const armed = () => styles()[`${key}.alert`] === '1';
               return (
                 <>
                   <div class="drow">
@@ -149,6 +161,11 @@ export function StudySettings(props: {
                       <select class="dinput narrow" aria-label={`${line.label} width`} value={String(s().width)} onChange={(e) => setStyle(line.id, { width: Number(e.currentTarget.value) })}>
                         <For each={WIDTHS}>{(w) => <option value={w}>{w}px</option>}</For>
                       </select>
+                      <Show when={kind() === 'volcandle'}>
+                        <button type="button" class="dbell" classList={{ on: armed() }} aria-pressed={armed()} data-tip={`Alert when a bar closes at ${line.label}`} onClick={() => setAlert(line.id, !armed())}>
+                          <Icon name="alarm" size={14} />
+                        </button>
+                      </Show>
                     </div>
                   </div>
                   <Show when={line.fill}>

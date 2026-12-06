@@ -372,6 +372,11 @@ impl ChartEngine {
         chart
     }
 
+    /// See `Chart::alert_closed_bar`.
+    pub fn alert_closed_bar(&mut self) {
+        self.chart.alert_closed_bar();
+    }
+
     pub fn take_events(&mut self) -> Array {
         self.chart
             .take_events()
@@ -420,6 +425,12 @@ impl ChartEngine {
                         set(&o, "type", "alertMoved");
                         set(&o, "id", id as f64);
                         set(&o, "price", price);
+                    }
+                    Event::StudyAlert { study, line, time } => {
+                        set(&o, "type", "studyAlert");
+                        set(&o, "study", study as f64);
+                        set(&o, "line", line as f64);
+                        set(&o, "time", time as f64);
                     }
                     Event::AutoScaleChanged(on) => {
                         set(&o, "type", "autoScale");
@@ -567,7 +578,7 @@ impl ChartEngine {
 
     pub fn studies(&self) -> Array {
         self.chart
-            .studies_meta()
+            .studies_meta_with(true)
             .into_iter()
             .map(|s| {
                 let o = obj();

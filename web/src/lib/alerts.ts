@@ -211,17 +211,20 @@ function announce(a: Alert, value: number, from: number | null): void {
   // Without the price it was set from, the price it came from says the way.
   const way = rose(a.condition, a.price, a.startPrice ?? from);
   const body = `${a.message ? `${a.message} · ` : ''}price ${formatPrice(value, digitsFor(a.market, value))}`;
-  // Each alert says how it tells: a pop-up, a sound, a system notification.
-  const how = a.notify ?? {};
-  if (how.popup !== false) toast({ tone: 'alert', title, body, way, action: () => openMarket(a.market) }, 30_000);
+  tell(a.market, title, body, way, `tradoor-alert-${a.id}`, a.notify);
+}
+
+/** Tells what fired as it asks to be told: a pop-up, a sound, a system notification. */
+export function tell(market: string, title: string, body: string, way: boolean | null, tag: string, how: AlertNotify = {}): void {
+  if (how.popup !== false) toast({ tone: 'alert', title, body, way, action: () => openMarket(market) }, 30_000);
   void import('./alert-sounds').then((m) => m.playSound(how.sound, how.soundSecs));
   // A notice from the system too when the page is out of sight.
   if (how.push !== false && typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.hidden) {
     try {
-      const n = new Notification(title, { body, tag: `tradoor-alert-${a.id}` });
+      const n = new Notification(title, { body, tag });
       n.onclick = () => {
         window.focus();
-        openMarket(a.market);
+        openMarket(market);
         n.close();
       };
     } catch {

@@ -54,6 +54,7 @@ export interface StudyMeta {
   label: string;
   group: string;
   hidden: boolean;
+  /** Every line, the ones a style hides too: the Style tab lists them, so a line unchecked there can be checked again. */
   lines: StudyLine[];
   stats: { label: string; value: string }[];
 }
@@ -100,7 +101,9 @@ export type ChartEvent =
   | { type: 'paneWeights'; value: string }
   | { type: 'footprintTable'; value: number }
   | { type: 'autoScale'; value: boolean }
-  | { type: 'alertMoved'; id: number; price: number };
+  | { type: 'alertMoved'; id: number; price: number }
+  /** A bar closed at a study level whose alert is on: the study's place in the list, the level's in its `lines`, the bar's open time. */
+  | { type: 'studyAlert'; study: number; line: number; time: number };
 
 export interface ChartStatus {
   loading: boolean;

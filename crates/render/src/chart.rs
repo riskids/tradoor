@@ -98,6 +98,10 @@ pub enum Event {
     AutoScaleChanged(bool),
     /// A price alert's line was dragged to a new price.
     AlertMoved { id: i64, price: f64 },
+    /// A bar closed at a study level whose alert is on: where the study stands
+    /// in `studies_meta_with(true)`, where the level stands in its lines, and
+    /// the bar's open time.
+    StudyAlert { study: usize, line: usize, time: i64 },
 }
 
 /// A minute whose taker flow ran hard one way, marked where it traded.
@@ -1203,6 +1207,24 @@ impl Chart {
         self.touch();
     }
 
+    /// Tells the last closed bar where a study coloured it at a level whose
+    /// alert is on — a `"{studyId}/{lineKey}.alert"` key in `set_study_styles`.
+    /// Called once per bar the live stream closes, never for loaded history.
+    // ponytail: only the level that coloured the bar is told (the highest it
+    // reached), in tabs that have the chart open. Server-side watching goes
+    // through bins/server/src/alert_watch.rs when alerts must fire unattended.
+    pub fn alert_closed_bar(&mut self) {
+        let Some(bar) = self.candles.last() else { return };
+        for (si, s) in self.studies.iter().enumerate() {
+            let Some(hex) = s.bar_colors.last().copied().flatten() else { continue };
+            let Some(li) = s.lines.iter().position(|l| l.color == Some(hex)) else { continue };
+            // A study hidden with its eye holds no bars' colours, and tells nothing.
+            if self.study_styles.contains_key(&format!("{}/{}.alert", s.id, s.lines[li].key)) {
+                self.events.push(Event::StudyAlert { study: si, line: li, time: bar.open_time });
+            }
+        }
+    }
+
     pub fn take_events(&mut self) -> Vec<Event> {
         std::mem::take(&mut self.events)
     }
@@ -2301,6 +2323,12 @@ impl Chart {
     }
 
     pub fn studies_meta(&self) -> Vec<StudyMeta> {
+        self.studies_meta_with(false)
+    }
+
+    /// `all` lists the lines a style override hides too: what the page's Style
+    /// tab is sent, so a line unchecked there can be checked again.
+    pub fn studies_meta_with(&self, all: bool) -> Vec<StudyMeta> {
         let mut visible = 0usize;
         self.studies
             .iter()
@@ -2316,12 +2344,12 @@ impl Chart {
                     group: s.group.as_str(),
                     hidden,
                     // A line hidden by a style override is left out rather than flagged:
-                    // the page already knows which from `studyStyles` and reads the rest off this list.
+                    // the page already knows which from `studyStyles`, and asks for `all`.
                     lines: s
                         .lines
                         .iter()
                         .enumerate()
-                        .filter(|(_, l)| !self.line_hidden(&s.id, l.key))
+                        .filter(|(_, l)| all || !self.line_hidden(&s.id, l.key))
                         .map(|(li, l)| (format!("{}:{}", s.id, l.key), l.label.clone(), self.line_color(&s.id, l, index, li), l.fill_to.is_some()))
                         .collect(),
                     stats: s.stats.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(),
@@ -3228,6 +3256,54 @@ mod tests {
         c.set_study_styles(&format!("{id}/lvl3_up=#123456,,0"));
         let frame = c.render(1_800_000_000_000);
         assert!(painted(frame, Color::hex(0x123456).with_alpha(Theme::default().candle_alpha)) > 0, "the style override recolours the bar");
+    }
+
+    #[test]
+    fn a_line_hidden_by_its_style_is_still_listed_for_the_style_tab() {
+        let mut c = chart();
+        c.set_studies("dvwap:1:2:3");
+        c.set_study_styles("dvwap:1:2:3/u1=,,1");
+        let meta = c.studies_meta_with(true);
+        assert!(meta[0].lines.iter().any(|(id, ..)| id == "dvwap:1:2:3:u1"), "the hidden line keeps its row, to be shown again");
+        assert_eq!(meta[0].lines.len(), c.studies_meta()[0].lines.len() + 1, "and only the list without it leaves it out");
+        c.set_study_styles("");
+        assert_eq!(c.studies_meta_with(true), c.studies_meta(), "nothing hidden: the two lists agree");
+    }
+
+    #[test]
+    fn a_closed_bar_at_a_level_is_told_only_where_that_levels_alert_is_on() {
+        let mut c = Chart::new(ChartTimeframe::H1);
+        c.resize(1000.0, 600.0, 1.0);
+        let t0 = candles(1)[0].open_time;
+        // As above: 24 quiet up bars, then one at ten times their volume — level 3, up.
+        let mut bars: Vec<Candle> = (0..24).map(|i| Candle { open_time: t0 + i as i64 * HOUR, open: 100.0, high: 101.0, low: 99.0, close: 100.5, volume: 100.0, quote_volume: None, taker_buy_volume: None }).collect();
+        bars.push(Candle { open_time: t0 + 24 * HOUR, open: 100.0, high: 101.0, low: 99.0, close: 100.5, volume: 1_000.0, quote_volume: None, taker_buy_volume: None });
+        c.set_candles(bars.clone());
+        c.set_studies("volcandle");
+        let id = c.studies[0].id.clone();
+        let alerts = |c: &mut Chart| c.take_events().into_iter().filter(|e| matches!(e, Event::StudyAlert { .. })).collect::<Vec<_>>();
+
+        c.alert_closed_bar();
+        assert!(alerts(&mut c).is_empty(), "no alert set: nothing told");
+        c.set_study_styles(&format!("{id}/lvl2_up.alert=1\n{id}/lvl3_down.alert=1"));
+        c.alert_closed_bar();
+        assert!(alerts(&mut c).is_empty(), "the bar is level 3 up; other levels' alerts keep quiet");
+
+        // Unchecked in the Style tab, its alert still on: told all the same.
+        c.set_study_styles(&format!("{id}/lvl3_up=,,1\n{id}/lvl3_up.alert=1"));
+        c.alert_closed_bar();
+        assert_eq!(alerts(&mut c), vec![Event::StudyAlert { study: 0, line: 4, time: t0 + 24 * HOUR }]);
+        assert_eq!(c.studies_meta_with(true)[0].lines[4].1, "Level 3 ▲", "the page reads the level's name off the list it is sent");
+        c.set_hidden(&id);
+        c.alert_closed_bar();
+        assert!(alerts(&mut c).is_empty(), "a study hidden with its eye tells nothing");
+        c.set_hidden("");
+
+        // A quiet bar closes after it: nothing to tell.
+        bars.push(Candle { open_time: t0 + 25 * HOUR, open: 100.0, high: 101.0, low: 99.0, close: 100.5, volume: 100.0, quote_volume: None, taker_buy_volume: None });
+        c.set_candles(bars);
+        c.alert_closed_bar();
+        assert!(alerts(&mut c).is_empty(), "a bar under every level tells nothing");
     }
 
     fn chart() -> Chart {

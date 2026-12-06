@@ -26,7 +26,7 @@ import { liquidationVenues } from '../lib/liquidation-venues';
 import { formatClock, formatFileTime, zoneLabel } from '../lib/timezone';
 import { serializeTpo, tpoValue, withTpoValue } from '../lib/tpo-settings';
 import { isRatio, symbolOf, venueLabel } from '../lib/markets';
-import { alertState, createAlert, deleteAlert, digitsFor, editAlert, styleAlert, titleOf } from '../lib/alerts';
+import { alertState, createAlert, deleteAlert, digitsFor, editAlert, styleAlert, tell, titleOf } from '../lib/alerts';
 import { toast } from '../lib/toasts';
 import { CHART_EXTRAS, CHART_THEME, FONT_PX } from '../lib/theme';
 import { TIMEFRAMES, tfLabel, tfLonger, tfMs, tfName } from '../lib/timeframes';
@@ -898,6 +898,12 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
       case 'alertMoved':
         editAlert(e.id, { price: e.price, atPrice: price()?.price }).catch((err) => toast({ tone: 'warn', title: 'Alert not moved', body: errorText(err) }));
         break;
+      case 'studyAlert': {
+        const line = studies()[e.study]?.lines[e.line];
+        // ponytail: two charts of one market and timeframe each tell the bar; key a Set by this tag if that grates.
+        if (line) tell(market(), `${symbolOf(market())} ${tfLabel(timeframe())}`, `Bar closed at volume ${line.label}`, line.label.includes('▲'), line.id + e.time);
+        break;
+      }
       case 'needHistory':
         break;
     }
