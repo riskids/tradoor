@@ -122,6 +122,10 @@ export class RatioSeries implements CandleSeries {
     return this.legs[0].exhausted || this.legs[1].exhausted;
   }
 
+  get filling(): number {
+    return this.legs[0].filling + this.legs[1].filling;
+  }
+
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     if (this.offs.length === 0) this.offs = this.legs.map((leg) => leg.subscribe(() => this.changed()));

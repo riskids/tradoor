@@ -74,3 +74,36 @@ Deno.test('weekly vwap asks for every bar back to monday, and with monthly the o
   assertEquals(anchorBars('wvwap,mvwap', MINUTE, friday), 10.5 * 1440 + 100, 'the month opened before the week');
   assertEquals(anchorBars('wvwap,mvwap', MINUTE, Date.UTC(2026, 11, 2, 12)), 2.5 * 1440 + 100, 'the week opened before the month');
 });
+
+Deno.test('a series says while older bars are on their way, and tells its readers when no more are', async () => {
+  const real = globalThis.fetch;
+  // An exchange holding 700 closed minutes and the forming one, as Kraken holds its latest 720.
+  const floor = Math.floor(Date.now() / MINUTE) * MINUTE - 700 * MINUTE;
+  globalThis.fetch = ((input: string | URL | Request) => {
+    const q = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url).searchParams;
+    const rows: unknown[][] = [];
+    for (let t = Math.max(floor, Math.ceil(Number(q.get('startTime') ?? floor) / MINUTE) * MINUTE); t <= Number(q.get('endTime') ?? Date.now()); t += MINUTE) rows.push([t, '1', '2', '0.5', '1.5', '10']);
+    return Promise.resolve(new Response(JSON.stringify(rows.slice(-Number(q.get('limit'))))));
+  }) as typeof fetch;
+  try {
+    const series = new Series('binance-perp:ETHUSDT|1m', parseMarket('binance-perp:ETHUSDT')!, '1m', 'exchange', []);
+    // Back to a week's open, say: more than the exchange has.
+    await series.ensure(5_000);
+    assertEquals([series.cols.time.length, series.filling, series.exhausted], [600, 1, false], 'a first screen, the rest behind it');
+    const told = await new Promise<number>((resolve) => {
+      const release = series.subscribe(() => {
+        if (series.filling) return;
+        release();
+        resolve(series.cols.time.length);
+      });
+    });
+    assertEquals([told, series.cols.time[0], series.exhausted], [700, floor, true], 'every bar there is, and word that it is all');
+
+    // Nothing behind the first screen: nothing on its way.
+    const small = new Series('binance-perp:SOLUSDT|1m', parseMarket('binance-perp:SOLUSDT')!, '1m', 'exchange', []);
+    await small.ensure(20);
+    assertEquals(small.filling, 0);
+  } finally {
+    globalThis.fetch = real;
+  }
+});

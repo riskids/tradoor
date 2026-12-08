@@ -315,6 +315,8 @@ pub struct Chart {
     candles: Vec<Candle>,
     /// The daily bars behind them, when the chart's own bars are longer.
     days: Vec<Candle>,
+    /// No candle older than the first is on its way: see `StudyInputs::oldest`.
+    oldest: bool,
     times: Vec<f64>,
     live: Option<LiveBar>,
     liquidations: Vec<Liquidation>,
@@ -429,6 +431,7 @@ impl Chart {
             ribbon: Vec::new(),
             study_specs: Vec::new(),
             days: Vec::new(),
+            oldest: false,
             open_interest: Vec::new(),
             studies: Vec::new(),
             hidden: BTreeSet::new(),
@@ -616,12 +619,19 @@ impl Chart {
         self.refresh_studies(StudyKind::OpenInterest);
     }
 
+    /// Whether no candle older than the first is on its way, for the Weekly and
+    /// Monthly VWAP whose anchor lies before it. Said ahead of `set_candles`,
+    /// which works the studies out.
+    pub fn set_oldest(&mut self, oldest: bool) {
+        self.oldest = oldest;
+    }
+
     /// Recompute the shown studies of one kind, after what they read changed.
     fn refresh_studies(&mut self, kind: StudyKind) {
         if !self.study_specs.iter().any(|s| s.kind == kind) {
             return;
         }
-        let inputs = StudyInputs { open_interest: &self.open_interest, live: self.live.map(|l| (l.open_time, l.close)), days: &self.days };
+        let inputs = StudyInputs { open_interest: &self.open_interest, live: self.live.map(|l| (l.open_time, l.close)), days: &self.days, oldest: self.oldest };
         for (spec, study) in self.study_specs.iter().zip(self.studies.iter_mut()) {
             if spec.kind == kind && !self.hidden.contains(&study.id) {
                 *study = compute_study_with(spec, &self.candles, &inputs);
@@ -633,7 +643,7 @@ impl Chart {
     /// before it stand, and working them all out again on every trade of a busy
     /// market with months of minutes loaded was most of what the chart did.
     fn refresh_open_interest_live(&mut self) {
-        let inputs = StudyInputs { open_interest: &self.open_interest, live: self.live.map(|l| (l.open_time, l.close)), days: &self.days };
+        let inputs = StudyInputs { open_interest: &self.open_interest, live: self.live.map(|l| (l.open_time, l.close)), days: &self.days, oldest: self.oldest };
         for (spec, study) in self.study_specs.iter().zip(self.studies.iter_mut()) {
             if spec.kind == StudyKind::OpenInterest && !self.hidden.contains(&study.id) && !open_interest_live(spec, study, &self.candles, &inputs) {
                 *study = compute_study_with(spec, &self.candles, &inputs);
@@ -642,7 +652,7 @@ impl Chart {
     }
 
     fn study_inputs(&self) -> StudyInputs<'_> {
-        StudyInputs { open_interest: &self.open_interest, live: self.live.map(|l| (l.open_time, l.close)), days: &self.days }
+        StudyInputs { open_interest: &self.open_interest, live: self.live.map(|l| (l.open_time, l.close)), days: &self.days, oldest: self.oldest }
     }
 
     /// Every study worked out but the hidden ones, which wait until shown.
@@ -686,7 +696,7 @@ impl Chart {
     pub fn set_hidden(&mut self, raw: &str) {
         let was = std::mem::replace(&mut self.hidden, raw.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect());
         // A study shown again is worked out now; one hidden lets its figures go.
-        let inputs = StudyInputs { open_interest: &self.open_interest, live: self.live.map(|l| (l.open_time, l.close)), days: &self.days };
+        let inputs = StudyInputs { open_interest: &self.open_interest, live: self.live.map(|l| (l.open_time, l.close)), days: &self.days, oldest: self.oldest };
         for (spec, study) in self.study_specs.iter().zip(self.studies.iter_mut()) {
             match (was.contains(&study.id), self.hidden.contains(&study.id)) {
                 (true, false) => *study = compute_study_with(spec, &self.candles, &inputs),
@@ -3150,6 +3160,21 @@ mod tests {
         assert!(c.needs_render(1_800_000_000_000), "a new price is drawn");
         let from = c.visible_from();
         assert!(from > 0.0 && from < 500.0, "the view starts inside the bars held: {from}");
+    }
+
+    #[test]
+    fn a_weekly_vwap_short_of_its_anchor_is_drawn_partial_once_no_older_bars_exist() {
+        let mut c = chart();
+        c.set_studies("wvwap");
+        c.set_candles(candles(40)); // hourly, from a Tuesday night into Thursday
+        assert!(c.studies[0].lines[0].values[0].is_none() && c.studies_meta()[0].label == "Weekly VWAP 1 2 3", "older bars may still come: nothing from a part week");
+        c.set_oldest(true);
+        c.set_candles(candles(40));
+        assert!(c.studies[0].lines[0].values[0].is_some(), "none will: drawn from the first bar");
+        assert_eq!(c.studies_meta()[0].label, "Weekly VWAP 1 2 3 · partial", "and the legend says so");
+        c.set_oldest(false);
+        c.set_candles(candles(40));
+        assert!(c.studies[0].lines[0].values[0].is_none() && c.studies_meta()[0].label == "Weekly VWAP 1 2 3");
     }
 
     #[test]

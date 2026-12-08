@@ -121,8 +121,11 @@ impl ChartEngine {
         Ok(())
     }
 
+    /// `oldest`: no candle older than the first is on its way, so a Weekly or
+    /// Monthly VWAP anchored before it is drawn from it, marked partial.
     #[allow(clippy::too_many_arguments)]
-    pub fn set_candles(&mut self, time: &[f64], open: &[f64], high: &[f64], low: &[f64], close: &[f64], volume: &[f64], taker_buy_volume: &[f64]) {
+    pub fn set_candles(&mut self, time: &[f64], open: &[f64], high: &[f64], low: &[f64], close: &[f64], volume: &[f64], taker_buy_volume: &[f64], oldest: bool) {
+        self.chart.set_oldest(oldest);
         self.chart.set_candles(candles(time, open, high, low, close, volume, taker_buy_volume));
     }
 

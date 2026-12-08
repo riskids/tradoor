@@ -211,6 +211,7 @@ class Slot {
   private legendKey = '';
   private cursor = '';
   private studiesKey = '';
+  private oldest = false;
   private metaDirty = true;
   private price = Number.NaN;
   private priceDirty = false;
@@ -541,7 +542,7 @@ class Slot {
   private fail(error: string): void {
     this.fresh = false;
     this.engine.set_loading(false);
-    this.engine.set_candles(EMPTY, EMPTY, EMPTY, EMPTY, EMPTY, EMPTY, EMPTY);
+    this.engine.set_candles(EMPTY, EMPTY, EMPTY, EMPTY, EMPTY, EMPTY, EMPTY, false);
     this.engine.set_message(`Could not load candles — ${error}`);
     this.setStatus({ loading: false, error });
   }
@@ -575,7 +576,14 @@ class Slot {
     // minute chart does, and asked for again until the exchange answers — is skipped.
     const same = !this.fresh && sameCols(closed, this.closed);
     this.closed = closed;
-    if (!same) this.pushCandles();
+    // No older bar on its way — the history asked for is in, at its end, capped
+    // short of a month or refused — and every bar held goes to the engine: a
+    // Weekly or Monthly VWAP anchored before the first one is drawn from it,
+    // marked partial, rather than left empty.
+    const oldest = !series.filling && c === series.cols;
+    const turned = oldest !== this.oldest;
+    this.oldest = oldest;
+    if (!same || turned) this.pushCandles();
     this.syncOpenInterest();
     this.setStatus({ loading: false, error: null, bars: this.closed.time.length, source: series.source, exhausted: series.exhausted });
   }
@@ -617,7 +625,7 @@ class Slot {
   private pushCandles(): void {
     const all = this.closed;
     const k = all.time.length > this.window ? sliceCols(all, all.time.length - this.window) : all;
-    this.engine.set_candles(k.time, k.open, k.high, k.low, k.close, k.volume, k.taker_buy_volume);
+    this.engine.set_candles(k.time, k.open, k.high, k.low, k.close, k.volume, k.taker_buy_volume, this.oldest && k === all);
     if (this.fresh && k.time.length > 0) {
       // A market of its own opens at its own last bars, not where the one
       // before was scrolled to.

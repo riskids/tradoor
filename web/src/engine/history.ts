@@ -347,6 +347,8 @@ export type SeriesSource = 'archive' | 'exchange' | 'ratio';
 export interface CandleSeries {
   readonly cols: Cols;
   readonly exhausted: boolean;
+  /** Not zero while older bars asked for by `ensure` are still on their way. */
+  readonly filling: number;
   readonly interval: string;
   readonly source: SeriesSource;
   subscribe(listener: () => void): () => void;
@@ -395,6 +397,8 @@ const registry = new Map<string, Series>();
 export class Series {
   cols: Cols = emptyCols();
   exhausted = false;
+  /** Loads behind a chart's first screen still running: see `ensure`. */
+  filling = 0;
   private readonly listeners = new Set<() => void>();
   private chain: Promise<unknown> = Promise.resolve();
   private tailAt = 0;
@@ -460,15 +464,26 @@ export class Series {
     // it for its first screen — sixty of Bitget's 200-bar pages, twenty
     // seconds. A pause between chunks keeps under the exchanges' rates.
     const more = async () => {
-      if (this.cols.time.length >= bars || this.exhausted) return;
       const before = this.cols.time.length;
-      if ((await this.olderChunk(bars - before)) === 0) this.exhausted = true;
-      if (this.cols.time.length !== before) this.emit();
-      if (this.cols.time.length < bars && !this.exhausted) setTimeout(() => void this.run(more), BACKFILL_PAUSE_MS);
+      let again = false;
+      try {
+        if (before < bars && !this.exhausted && (await this.olderChunk(bars - before)) === 0) this.exhausted = true;
+        again = this.cols.time.length < bars && !this.exhausted;
+      } finally {
+        // The last chunk in, history at its end, or the exchange not answering:
+        // readers are told the rest is not coming, bars or no bars — a Weekly
+        // or Monthly VWAP short of its anchor is waiting to hear it.
+        if (again) setTimeout(() => void this.run(more), BACKFILL_PAUSE_MS);
+        else this.filling -= 1;
+        this.emit();
+      }
     };
     // The first chunk waits too, so another chart's first screen asked in the
     // same moment — the Values panel's, a second chart's — goes ahead of it.
-    if (bars > first) setTimeout(() => void this.run(more), BACKFILL_PAUSE_MS);
+    if (bars > first) {
+      this.filling += 1;
+      setTimeout(() => void this.run(more), BACKFILL_PAUSE_MS);
+    }
     return ready;
   }
 
