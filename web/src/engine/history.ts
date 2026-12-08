@@ -355,6 +355,16 @@ export interface CandleSeries {
   refreshTail(force?: boolean): Promise<void>;
 }
 
+/**
+ * Bars of `barMs` since the UTC month opened, with a few before it: what
+ * Monthly VWAP needs loaded and held to start at its anchor. Zero without it.
+ */
+export function monthBars(studies: string, barMs: number, now = Date.now()): number {
+  if (!studies.split(',').some((s) => s.trim().split(':')[0] === 'mvwap')) return 0;
+  const d = new Date(now);
+  return Math.ceil((now - Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)) / barMs) + 100;
+}
+
 /** Base bars fetched per scroll past the oldest one held. */
 const OLDER_BARS = 5_000;
 /** Enough to draw a chart with at once: a screenful, and EMA 200 warmed. */

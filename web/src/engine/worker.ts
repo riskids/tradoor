@@ -9,7 +9,7 @@ import { decimalsOf, MAX_PRICE_DECIMALS } from '../lib/format';
 import { demoHit } from '../lib/demo';
 import { MARK_ORDER, markIndex } from '../lib/mark-order';
 import { parseMarket, ratioLegs, type MarketRef } from '../lib/markets';
-import { concatCols, emptyCols, formingRows, intervalMs, lowerBound, openSeries, sameCols, sliceCols, type CandleSeries, type Cols, type Series } from './history';
+import { concatCols, emptyCols, formingRows, intervalMs, lowerBound, monthBars, openSeries, sameCols, sliceCols, type CandleSeries, type Cols, type Series } from './history';
 import type { RatioSeries } from './ratio';
 import { lacksUtcOf, marketInterval } from './intervals';
 import { nativeOf } from '../lib/native';
@@ -25,7 +25,7 @@ const CHART_BARS = 1_500;
 /**
  * A chart of 15 minutes or shorter keeps an open world: its engine holds only
  * the bars about the view — the newest few thousand, back to the week's open
- * at least for its levels — widened as the reader pans back and narrowed again
+ * at least for its levels, and the month's under Monthly VWAP — widened as the reader pans back and narrowed again
  * once they are back at the newest, so a minute chart with months behind it is
  * worked out and drawn as one with days. Longer charts hold every bar.
  */
@@ -320,10 +320,18 @@ class Slot {
   }
 
   setStudies(value: string): void {
+    const monthly = monthBars(this.studies, 1) > 0;
     this.studies = value;
     this.engine.set_studies(value);
     this.metaDirty = true;
     this.syncOpenInterest();
+    // Monthly VWAP put on or taken off a chart already open: its history and
+    // its window follow, back to the month's open or in from it.
+    const series = this.series;
+    if (!series || monthBars(value, 1) > 0 === monthly) return;
+    const tf = info(this.timeframe);
+    if (!monthly) void series.ensure(baseBars(series, tf, Math.max(this.bars, monthBars(value, tf.barMs)))).catch(() => undefined);
+    if (this.candlesIn) this.refold();
   }
 
   /** Open interest follows the chart's market, bars and the study's venues. */
@@ -481,7 +489,7 @@ class Slot {
       const early = this.liveEarly(tf);
       if (early) this.startLive(gen, tf);
       this.seed(gen, tf);
-      await series.ensure(baseBars(series, tf, bars));
+      await series.ensure(baseBars(series, tf, Math.max(bars, monthBars(this.studies, tf.barMs))));
       if (gen !== this.gen) return;
       this.refold();
       if (!early) this.startLive(gen, tf);
@@ -573,7 +581,7 @@ class Slot {
   private restWindow(tf: TfInfo): number {
     if (tf.barMs > WINDOW_MAX_BAR_MS) return Number.POSITIVE_INFINITY;
     const sinceMonday = Math.ceil(((Date.now() - MONDAY_MS) % WEEK_MS) / tf.barMs);
-    return Math.max(WINDOW_BARS, this.bars, sinceMonday + 100);
+    return Math.max(WINDOW_BARS, this.bars, sinceMonday + 100, monthBars(this.studies, tf.barMs));
   }
 
   /**

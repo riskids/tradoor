@@ -8,6 +8,7 @@
  */
 import { assertEquals } from 'jsr:@std/assert@1';
 import { concatCols, emptyCols, sameCols, Series } from './history.ts';
+import { monthBars } from './history.ts';
 import { parseMarket } from '../lib/markets.ts';
 
 const MINUTE = 60_000;
@@ -56,4 +57,11 @@ Deno.test('bars brought again unchanged are known as the same, and one changed f
   assertEquals(sameCols(cols([1, 2, 3]), cols([1, 2])), false, 'a bar more');
   assertEquals(sameCols(cols([9, 2, 3]), cols([1, 2, 3])), false, 'an older bar put right');
   assertEquals(sameCols(emptyCols(), concatCols([emptyCols()])), true);
+});
+
+Deno.test('monthly vwap asks for every bar back to the first of the month', () => {
+  const now = Date.UTC(2026, 11, 8, 12);
+  assertEquals(monthBars('ema:50,wvwap', MINUTE, now), 0, 'not without the study');
+  assertEquals(monthBars('ema:50, mvwap:1:2:3', MINUTE, now), 7.5 * 1440 + 100);
+  assertEquals(monthBars('mvwap', 30 * MINUTE, Date.UTC(2026, 11, 31, 23, 59)), 31 * 48 + 100, 'more than the 1,500 a chart opens with');
 });
