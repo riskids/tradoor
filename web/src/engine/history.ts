@@ -365,6 +365,16 @@ export function monthBars(studies: string, barMs: number, now = Date.now()): num
   return Math.ceil((now - Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)) / barMs) + 100;
 }
 
+/**
+ * The same for whichever of Weekly VWAP (anchored Monday 00:00 UTC) and
+ * Monthly VWAP the chart shows: the bars back to the older anchor.
+ */
+export function anchorBars(studies: string, barMs: number, now = Date.now()): number {
+  const weekly = studies.split(',').some((s) => s.trim().split(':')[0] === 'wvwap');
+  // 1970-01-05 was a Monday: weeks open counted from it.
+  return Math.max(weekly ? Math.ceil(((now - 4 * DAY) % (7 * DAY)) / barMs) + 100 : 0, monthBars(studies, barMs, now));
+}
+
 /** Base bars fetched per scroll past the oldest one held. */
 const OLDER_BARS = 5_000;
 /** Enough to draw a chart with at once: a screenful, and EMA 200 warmed. */

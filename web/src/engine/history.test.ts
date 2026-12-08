@@ -9,6 +9,7 @@
 import { assertEquals } from 'jsr:@std/assert@1';
 import { concatCols, emptyCols, sameCols, Series } from './history.ts';
 import { monthBars } from './history.ts';
+import { anchorBars } from './history.ts';
 import { parseMarket } from '../lib/markets.ts';
 
 const MINUTE = 60_000;
@@ -64,4 +65,12 @@ Deno.test('monthly vwap asks for every bar back to the first of the month', () =
   assertEquals(monthBars('ema:50,wvwap', MINUTE, now), 0, 'not without the study');
   assertEquals(monthBars('ema:50, mvwap:1:2:3', MINUTE, now), 7.5 * 1440 + 100);
   assertEquals(monthBars('mvwap', 30 * MINUTE, Date.UTC(2026, 11, 31, 23, 59)), 31 * 48 + 100, 'more than the 1,500 a chart opens with');
+});
+
+Deno.test('weekly vwap asks for every bar back to monday, and with monthly the older anchor', () => {
+  const friday = Date.UTC(2026, 11, 11, 12); // Monday was 7 December
+  assertEquals(anchorBars('ema:50,dvwap', MINUTE, friday), 0, 'not without either study');
+  assertEquals(anchorBars('wvwap:1:2:3', MINUTE, friday), 4.5 * 1440 + 100, 'more than the 1,500 a chart opens with');
+  assertEquals(anchorBars('wvwap,mvwap', MINUTE, friday), 10.5 * 1440 + 100, 'the month opened before the week');
+  assertEquals(anchorBars('wvwap,mvwap', MINUTE, Date.UTC(2026, 11, 2, 12)), 2.5 * 1440 + 100, 'the week opened before the month');
 });
