@@ -9,7 +9,7 @@ import { decimalsOf, MAX_PRICE_DECIMALS } from '../lib/format';
 import { demoHit } from '../lib/demo';
 import { MARK_ORDER, markIndex } from '../lib/mark-order';
 import { parseMarket, ratioLegs, type MarketRef } from '../lib/markets';
-import { concatCols, emptyCols, formingRows, intervalMs, lowerBound, openSeries, sameCols, sliceCols, type CandleSeries, type Cols, type Series } from './history';
+import { anchorBars, concatCols, emptyCols, formingRows, intervalMs, lowerBound, monthBars, openSeries, sameCols, sliceCols, type CandleSeries, type Cols, type Series } from './history';
 import type { RatioSeries } from './ratio';
 import { lacksUtcOf, marketInterval } from './intervals';
 import { nativeOf } from '../lib/native';
@@ -25,7 +25,7 @@ const CHART_BARS = 1_500;
 /**
  * A chart of 15 minutes or shorter keeps an open world: its engine holds only
  * the bars about the view — the newest few thousand, back to the week's open
- * at least for its levels — widened as the reader pans back and narrowed again
+ * at least for its levels, and the month's under Monthly VWAP — widened as the reader pans back and narrowed again
  * once they are back at the newest, so a minute chart with months behind it is
  * worked out and drawn as one with days. Longer charts hold every bar.
  */
@@ -211,6 +211,7 @@ class Slot {
   private legendKey = '';
   private cursor = '';
   private studiesKey = '';
+  private oldest = false;
   private metaDirty = true;
   private price = Number.NaN;
   private priceDirty = false;
@@ -320,10 +321,20 @@ class Slot {
   }
 
   setStudies(value: string): void {
+    const series = this.series;
+    const tf = series ? info(this.timeframe) : null;
+    const now = Date.now();
+    const had = tf ? anchorBars(this.studies, tf.barMs, now) : 0;
     this.studies = value;
     this.engine.set_studies(value);
     this.metaDirty = true;
     this.syncOpenInterest();
+    // Weekly or Monthly VWAP put on or taken off a chart already open: its
+    // history and its window follow, back to the anchor or in from it.
+    const need = tf ? anchorBars(value, tf.barMs, now) : 0;
+    if (!series || !tf || need === had) return;
+    if (need > had) void series.ensure(baseBars(series, tf, Math.max(this.bars, need))).catch(() => undefined);
+    if (this.candlesIn) this.refold();
   }
 
   /** Open interest follows the chart's market, bars and the study's venues. */
@@ -481,7 +492,7 @@ class Slot {
       const early = this.liveEarly(tf);
       if (early) this.startLive(gen, tf);
       this.seed(gen, tf);
-      await series.ensure(baseBars(series, tf, bars));
+      await series.ensure(baseBars(series, tf, Math.max(bars, anchorBars(this.studies, tf.barMs))));
       if (gen !== this.gen) return;
       this.refold();
       if (!early) this.startLive(gen, tf);
@@ -531,7 +542,7 @@ class Slot {
   private fail(error: string): void {
     this.fresh = false;
     this.engine.set_loading(false);
-    this.engine.set_candles(EMPTY, EMPTY, EMPTY, EMPTY, EMPTY, EMPTY, EMPTY);
+    this.engine.set_candles(EMPTY, EMPTY, EMPTY, EMPTY, EMPTY, EMPTY, EMPTY, false);
     this.engine.set_message(`Could not load candles — ${error}`);
     this.setStatus({ loading: false, error });
   }
@@ -545,7 +556,8 @@ class Slot {
     const series = this.series;
     if (!series) return;
     if (Number.isFinite(this.window)) {
-      // As the week goes on, the window at rest keeps back to its open.
+      // As the week goes on, the window at rest keeps back to its open (a
+      // Weekly VWAP's anchor), and to the month's under Monthly VWAP.
       const rest = this.restWindow(info(this.timeframe));
       this.window = this.window <= this.rest ? rest : Math.max(this.window, rest);
       this.rest = rest;
@@ -564,7 +576,14 @@ class Slot {
     // minute chart does, and asked for again until the exchange answers — is skipped.
     const same = !this.fresh && sameCols(closed, this.closed);
     this.closed = closed;
-    if (!same) this.pushCandles();
+    // No older bar on its way — the history asked for is in, at its end, capped
+    // short of a month or refused — and every bar held goes to the engine: a
+    // Weekly or Monthly VWAP anchored before the first one is drawn from it,
+    // marked partial, rather than left empty.
+    const oldest = !series.filling && c === series.cols;
+    const turned = oldest !== this.oldest;
+    this.oldest = oldest;
+    if (!same || turned) this.pushCandles();
     this.syncOpenInterest();
     this.setStatus({ loading: false, error: null, bars: this.closed.time.length, source: series.source, exhausted: series.exhausted });
   }
@@ -573,7 +592,7 @@ class Slot {
   private restWindow(tf: TfInfo): number {
     if (tf.barMs > WINDOW_MAX_BAR_MS) return Number.POSITIVE_INFINITY;
     const sinceMonday = Math.ceil(((Date.now() - MONDAY_MS) % WEEK_MS) / tf.barMs);
-    return Math.max(WINDOW_BARS, this.bars, sinceMonday + 100);
+    return Math.max(WINDOW_BARS, this.bars, sinceMonday + 100, monthBars(this.studies, tf.barMs));
   }
 
   /**
@@ -606,7 +625,7 @@ class Slot {
   private pushCandles(): void {
     const all = this.closed;
     const k = all.time.length > this.window ? sliceCols(all, all.time.length - this.window) : all;
-    this.engine.set_candles(k.time, k.open, k.high, k.low, k.close, k.volume, k.taker_buy_volume);
+    this.engine.set_candles(k.time, k.open, k.high, k.low, k.close, k.volume, k.taker_buy_volume, this.oldest && k === all);
     if (this.fresh && k.time.length > 0) {
       // A market of its own opens at its own last bars, not where the one
       // before was scrolled to.

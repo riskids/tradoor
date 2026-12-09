@@ -23,6 +23,7 @@ pub enum StudyKind {
     Flow,
     Dvwap,
     Wvwap,
+    Mvwap,
     Delta,
     VolCandle,
 }
@@ -44,6 +45,7 @@ impl StudyKind {
             Self::Flow => "flow",
             Self::Dvwap => "dvwap",
             Self::Wvwap => "wvwap",
+            Self::Mvwap => "mvwap",
             Self::Delta => "delta",
             Self::VolCandle => "volcandle",
         }
@@ -95,7 +97,7 @@ const fn p(name: &'static str, default: u32, min: u32, max: u32) -> StudyParam {
     StudyParam { name, default, min, max }
 }
 
-pub static STUDIES: [StudyDefinition; 16] = [
+pub static STUDIES: [StudyDefinition; 17] = [
     StudyDefinition { kind: StudyKind::Ema, name: "Exponential Moving Average", short: "EMA", group: Group::Price, params: &[p("length", 50, 2, 1000)], about: "Average close, weighted towards recent bars." },
     StudyDefinition { kind: StudyKind::Sma, name: "Simple Moving Average", short: "SMA", group: Group::Price, params: &[p("length", 50, 2, 1000)], about: "Plain average of the last N closes — every bar in the window counts the same." },
     StudyDefinition { kind: StudyKind::Bb, name: "Bollinger Bands", short: "BB", group: Group::Price, params: &[p("length", 20, 2, 1000), p("mult", 2, 1, 10)], about: "An SMA with a band at N standard deviations. Narrow bands mark the quiet before an expansion." },
@@ -106,6 +108,7 @@ pub static STUDIES: [StudyDefinition; 16] = [
     StudyDefinition { kind: StudyKind::Avwap, name: "Anchored VWAP (S/W/M/Y)", short: "Multi-VWAP", group: Group::Price, params: &[], about: "Volume-weighted average price since the session, week, month and year opened. The session line is drawn on intraday charts only." },
     StudyDefinition { kind: StudyKind::Dvwap, name: "Daily VWAP", short: "VWAP", group: Group::Price, params: &[p("s1", 1, 1, 5), p("s2", 2, 1, 5), p("s3", 3, 1, 5)], about: "Session VWAP from 00:00 UTC with bands at one, two and three standard deviations." },
     StudyDefinition { kind: StudyKind::Wvwap, name: "Weekly VWAP", short: "Weekly VWAP", group: Group::Price, params: &[p("s1", 1, 1, 5), p("s2", 2, 1, 5), p("s3", 3, 1, 5)], about: "VWAP anchored to Monday 00:00 UTC, with bands at one, two and three standard deviations. Drawn on timeframes shorter than a week." },
+    StudyDefinition { kind: StudyKind::Mvwap, name: "Monthly VWAP", short: "Monthly VWAP", group: Group::Price, params: &[p("s1", 1, 1, 5), p("s2", 2, 1, 5), p("s3", 3, 1, 5)], about: "VWAP anchored to the 1st of the month 00:00 UTC, with bands at one, two and three standard deviations. Drawn on timeframes shorter than a month." },
     StudyDefinition { kind: StudyKind::SwingMap, name: "Range Swing Structure Map", short: "Swings", group: Group::Price, params: &[p("left", 5, 1, 100), p("right", 5, 1, 100)], about: "Zigzag of confirmed pivots tagged HH/HL/LH/LL, with each leg’s move and duration, and the averages across the window." },
     StudyDefinition {
         kind: StudyKind::Flow,
@@ -310,6 +313,12 @@ pub struct StudyInputs<'a> {
     /// open is not the period's open; these say where the period really opened.
     /// Empty when the chart's bars are a day or shorter, where they already do.
     pub days: &'a [Candle],
+    /// No candle older than the first is on its way: it is the market's listing,
+    /// as far back as its exchange serves, or where loading stopped. A Weekly or
+    /// Monthly VWAP whose current anchor lies before it is then drawn from that
+    /// candle and marked partial, rather than left empty waiting for bars that
+    /// will not come.
+    pub oldest: bool,
 }
 
 /// A level that holds for a bounded stretch of time — last week's open is a fact
@@ -404,8 +413,19 @@ pub fn compute_study_with(spec: &StudySpec, candles: &[Candle], inputs: &StudyIn
         StudyKind::Atr => study.lines.push(StudyLine::line("atr", label, indicators::atr(candles, param(0)))),
         StudyKind::KeyLevels => (study.lines, study.segments) = key_levels(candles, inputs.days),
         StudyKind::Avwap => study.lines = anchored_vwap(candles),
-        StudyKind::Dvwap => study.lines = anchored_vwap_bands(candles, [param(0) as f64, param(1) as f64, param(2) as f64], |ms| ms.div_euclid(DAY), DAY, "#2962ff"),
-        StudyKind::Wvwap => study.lines = anchored_vwap_bands(candles, [param(0) as f64, param(1) as f64, param(2) as f64], week_index, WEEK, "#ffa726"),
+        StudyKind::Dvwap | StudyKind::Wvwap | StudyKind::Mvwap => {
+            let (period, span, color): (fn(i64) -> i64, _, _) = match def.kind {
+                StudyKind::Dvwap => (|ms| ms.div_euclid(DAY), DAY, "#2962ff"),
+                StudyKind::Wvwap => (week_index, WEEK, "#ffa726"),
+                // 28 days: the shortest month, so month bars draw nothing and week bars still do.
+                _ => (month_index, 28 * DAY, "#e040fb"),
+            };
+            let partial;
+            (study.lines, partial) = anchored_vwap_bands(candles, [param(0) as f64, param(1) as f64, param(2) as f64], period, span, color, inputs.oldest);
+            if partial {
+                study.label.push_str(" · partial");
+            }
+        }
         StudyKind::SwingMap => (study.lines, study.markers, study.stats) = swing_map(candles, param(0), param(1)),
         StudyKind::Delta => study.lines = volume_delta(candles),
         StudyKind::OpenInterest => {
@@ -809,20 +829,34 @@ fn anchored_vwap(candles: &[Candle]) -> Vec<StudyLine> {
     ]
 }
 
-/// VWAP restarting whenever `period` changes (session day, week), with bands at
+/// VWAP restarting whenever `period` changes (session day, week, month), with bands at
 /// `mults` standard deviations — what a reader reaches for instead of
 /// TradingView's built-in VWAP. Empty when bars are `span` or longer, same as
-/// `anchored_vwap`'s session line.
-fn anchored_vwap_bands(candles: &[Candle], mults: [f64; 3], period: fn(i64) -> i64, span: i64, color: &'static str) -> Vec<StudyLine> {
+/// `anchored_vwap`'s session line. A week or month whose open the bars do not
+/// reach is left empty too, as key levels leave theirs — unless it is the one
+/// still running and the bars are the `oldest` to come (see `StudyInputs`):
+/// then it is summed from the first bar and the second value returned is true:
+/// the study's name then ends "· partial".
+fn anchored_vwap_bands(candles: &[Candle], mults: [f64; 3], period: fn(i64) -> i64, span: i64, color: &'static str, oldest: bool) -> (Vec<StudyLine>, bool) {
     let n = candles.len();
+    let mut partial = false;
     let intraday = n >= 2 && candles[1].open_time - candles[0].open_time < span;
     let mut vwap = vec![None; n];
     let mut bands: [(Vec<Option<f64>>, Vec<Option<f64>>); 3] = std::array::from_fn(|_| (vec![None; n], vec![None; n]));
     if intraday {
         let (mut day, mut sum_pv, mut sum_v, mut sum_pv2) = (None, 0.0f64, 0.0f64, 0.0f64);
+        // A week or month the bars start part-way into has no VWAP: summed from
+        // the first bar held, it would read as one anchored at the period's open.
+        let first = candles[0].open_time;
+        let mut whole = span <= DAY || period(first - (candles[1].open_time - first)) != period(first);
+        if !whole && oldest && period(candles[n - 1].open_time) == period(first) {
+            // ponytail: no "from <date>" beside it — formatting one costs more of the wasm size budget than is left.
+            (whole, partial) = (true, true);
+        }
         for (i, c) in candles.iter().enumerate() {
             let today = period(c.open_time);
             if day != Some(today) {
+                whole |= day.is_some();
                 day = Some(today);
                 (sum_pv, sum_v, sum_pv2) = (0.0, 0.0, 0.0);
             }
@@ -830,7 +864,7 @@ fn anchored_vwap_bands(candles: &[Candle], mults: [f64; 3], period: fn(i64) -> i
             sum_pv += typical * c.volume;
             sum_v += c.volume;
             sum_pv2 += typical * typical * c.volume;
-            if sum_v > 0.0 {
+            if whole && sum_v > 0.0 {
                 let mean = sum_pv / sum_v;
                 let variance = (sum_pv2 / sum_v - mean * mean).max(0.0);
                 let sigma = variance.sqrt();
@@ -846,7 +880,7 @@ fn anchored_vwap_bands(candles: &[Candle], mults: [f64; 3], period: fn(i64) -> i
     // TradingView's look: a blue VWAP, grey bands that fade outward, and only the VWAP tagged on the axis.
     let band = |key, label: &str, values, color| StudyLine { color: Some(color), badge: false, ..StudyLine::line(key, label.to_string(), values) };
     let upper_band = |key, label: &str, values, color, fill_to| StudyLine { fill_to: Some(fill_to), ..band(key, label, values, color) };
-    vec![
+    let lines = vec![
         StudyLine { color: Some(color), width: 1.5, ..StudyLine::line("vwap", "VWAP".to_string(), vwap) },
         upper_band("u1", "+1σ", u1, "#9598a1", "l1"),
         band("l1", "-1σ", l1, "#9598a1"),
@@ -854,7 +888,8 @@ fn anchored_vwap_bands(candles: &[Candle], mults: [f64; 3], period: fn(i64) -> i
         band("l2", "-2σ", l2, "#787b86"),
         upper_band("u3", "+3σ", u3, "#50535e", "l3"),
         band("l3", "-3σ", l3, "#50535e"),
-    ]
+    ];
+    (lines, partial)
 }
 
 /// Zigzag of CONFIRMED pivots tagged HH/HL/LH/LL ("Boyen_Range Swing Structure
@@ -1158,6 +1193,62 @@ mod tests {
 
         let weekly = series("2026-08-03", 4, WEEK, |_| (None, Some(100.0), Some(100.0), Some(100.0), None));
         assert!(line(&compute_study(&parse_studies("wvwap", 12)[0], &weekly), "vwap").iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn monthly_vwap_resets_on_the_first_and_skips_monthly_bars() {
+        let t0 = parse_iso("2026-08-01").unwrap();
+        let bar = |open_time, price: f64, volume| Candle { open_time, open: price, high: price, low: price, close: price, volume, quote_volume: None, taker_buy_volume: None };
+        // Aug 1, Aug 8 (a new week, same month), Aug 31, Sep 1.
+        let candles = vec![bar(t0, 100.0, 1.0), bar(t0 + 7 * DAY, 200.0, 1.0), bar(t0 + 30 * DAY, 300.0, 1.0), bar(t0 + 31 * DAY, 50.0, 4.0)];
+        let study = compute_study(&parse_studies("mvwap", 12)[0], &candles);
+        let (vwap, u1, l1) = (line(&study, "vwap"), line(&study, "u1"), line(&study, "l1"));
+        assert_eq!(vwap[0], Some(100.0), "bars from the 1st are a whole month");
+        assert_eq!(vwap[1], Some(150.0), "a new week does not reset it");
+        assert_eq!(vwap[2], Some(200.0));
+        assert!(u1[2].unwrap() > 200.0 && l1[2].unwrap() < 200.0);
+        assert_eq!(vwap[3], Some(50.0), "the 1st resets it");
+
+        let monthly = vec![bar(parse_iso("2026-02-01").unwrap(), 100.0, 1.0), bar(parse_iso("2026-03-01").unwrap(), 100.0, 1.0)];
+        assert!(line(&compute_study(&parse_studies("mvwap", 12)[0], &monthly), "vwap").iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn weekly_and_monthly_vwap_wait_for_an_anchor_the_bars_reach() {
+        // Hourly bars from Wed 26 Aug 2026 12:00: history loaded part-way into the week and the month.
+        let candles = series("2026-08-26T12:00:00Z", 8 * 24, HOUR, |_| (None, Some(100.0), Some(100.0), Some(100.0), None));
+        let at = |iso: &str| candles.iter().position(|c| c.open_time == parse_iso(iso).unwrap()).unwrap();
+        for (study, anchor) in [("wvwap", at("2026-08-31")), ("mvwap", at("2026-09-01"))] {
+            let study = compute_study(&parse_studies(study, 12)[0], &candles);
+            for key in ["vwap", "u1", "l3"] {
+                assert!(line(&study, key)[..anchor].iter().all(Option::is_none), "{key}: nothing from a partial period");
+                assert!(line(&study, key)[anchor..].iter().all(Option::is_some), "{key}: drawn from the anchor on");
+            }
+        }
+        // The session VWAP is as it was: drawn from the first bar held.
+        assert!(line(&compute_study(&parse_studies("dvwap", 12)[0], &candles), "vwap")[0].is_some());
+    }
+
+    #[test]
+    fn weekly_and_monthly_vwap_are_partial_where_no_older_bars_exist() {
+        // Hourly bars from Wed 26 Aug 2026 12:00, all the exchange has: three days
+        // of them end inside that week and month, eight run past both anchors.
+        let candles = series("2026-08-26T12:00:00Z", 8 * 24, HOUR, |_| (None, Some(100.0), Some(100.0), Some(100.0), None));
+        let oldest = StudyInputs { oldest: true, ..StudyInputs::default() };
+        for (kind, anchor) in [("wvwap", "2026-08-31"), ("mvwap", "2026-09-01")] {
+            let spec = &parse_studies(kind, 12)[0];
+            let anchor = candles.iter().position(|c| c.open_time == parse_iso(anchor).unwrap()).unwrap();
+            let study = compute_study_with(spec, &candles[..72], &oldest);
+            assert!(line(&study, "vwap").iter().all(Option::is_some), "{kind}: drawn from the first bar there is");
+            assert!(study.label.ends_with("VWAP 1 2 3 · partial"), "{kind}: and said to be partial, not {}", study.label);
+            let waiting = compute_study(spec, &candles[..72]);
+            assert!(!waiting.label.contains("partial") && line(&waiting, "vwap").iter().all(Option::is_none), "{kind}: older bars still to come, nothing drawn and nothing said");
+            // The anchor reached: the period running is whole, and the part one before it stays empty.
+            let past = compute_study_with(spec, &candles, &oldest);
+            assert!(!past.label.contains("partial") && line(&past, "vwap")[..anchor].iter().all(Option::is_none) && line(&past, "vwap")[anchor..].iter().all(Option::is_some), "{kind}: whole from its anchor");
+        }
+        let session = compute_study_with(&parse_studies("dvwap", 12)[0], &candles, &oldest);
+        assert_eq!(session.label, "VWAP 1 2 3", "the session VWAP is never partial");
     }
 
     #[test]
