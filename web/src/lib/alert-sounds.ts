@@ -25,6 +25,12 @@ export const SOUNDS: Sound[] = [
   { id: 'pulse', label: 'Pulse', period: 1, notes: [[0, 1320, 0.08], [0.14, 1320, 0.08], [0.28, 1320, 0.08]] },
   { id: 'alarm', label: 'Alarm', period: 1.2, notes: [[0, 960, 0.18, 'square'], [0.2, 770, 0.18, 'square'], [0.4, 960, 0.18, 'square'], [0.6, 770, 0.18, 'square']] },
   { id: 'siren', label: 'Siren', period: 1.2, notes: [[0, 620, 0.3, 'sawtooth'], [0.25, 780, 0.3, 'sawtooth'], [0.5, 940, 0.3, 'sawtooth'], [0.75, 780, 0.3, 'sawtooth']] },
+  { id: 'rise', label: 'Rise', period: 1, notes: [[0, 523, 0.14], [0.14, 659, 0.14], [0.28, 784, 0.14], [0.42, 1047, 0.45]] },
+  { id: 'fall', label: 'Fall', period: 1, notes: [[0, 1047, 0.14], [0.14, 784, 0.14], [0.28, 659, 0.14], [0.42, 523, 0.45]] },
+  { id: 'fanfare', label: 'Fanfare', period: 1.4, notes: [[0, 523, 0.12, 'square'], [0.14, 523, 0.12, 'square'], [0.28, 523, 0.12, 'square'], [0.42, 784, 0.7, 'square']] },
+  { id: 'ring', label: 'Ring', period: 2, notes: [[0, 440, 0.4], [0, 480, 0.4], [0.5, 440, 0.4], [0.5, 480, 0.4]] },
+  { id: 'buzzer', label: 'Buzzer', period: 1, notes: [[0, 220, 0.6, 'sawtooth']] },
+  { id: 'klaxon', label: 'Klaxon', period: 1.2, notes: [[0, 440, 0.45, 'sawtooth'], [0.5, 440, 0.45, 'sawtooth']] },
 ];
 
 /** How long a sound goes on, in seconds: TradingView's Once, 10 seconds, 30 seconds, Minute. */
@@ -60,7 +66,8 @@ export function playSound(id?: string | null, secs = 0): void {
     void c.resume();
     const sound = soundOf(id);
     const out = c.createGain();
-    out.connect(c.destination);
+    // Notes that sound together add up: the compressor keeps the sum from clipping.
+    out.connect(c.createDynamicsCompressor()).connect(c.destination);
     for (let r = 0; r < repeats(secs, sound.period); r++) {
       for (const [at, hz, len, wave] of sound.notes) {
         const start = c.currentTime + r * sound.period + at;
@@ -70,7 +77,10 @@ export function playSound(id?: string | null, secs = 0): void {
         osc.frequency.value = hz;
         gain.gain.setValueAtTime(0.0001, start);
         // A square or a saw is far louder to the ear than a sine at one level.
-        gain.gain.exponentialRampToValueAtTime(wave ? 0.05 : 0.15, start + 0.02);
+        const peak = wave ? 0.3 : 0.8;
+        gain.gain.exponentialRampToValueAtTime(peak, start + 0.02);
+        // Held at full for half the note: one that fades from its first instant is a tick.
+        gain.gain.setValueAtTime(peak, start + len / 2);
         gain.gain.exponentialRampToValueAtTime(0.0001, start + len);
         osc.connect(gain).connect(out);
         osc.start(start);
