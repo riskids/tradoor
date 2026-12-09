@@ -1,6 +1,6 @@
 /**
  * The exchanges to open an account on through tradoor's referral links: a
- * dialog anyone can open from the top bar or the phone's menu, and the card
+ * dialog anyone can open from the command palette, Settings or the phone's menu, and the card
  * that offers them once (lib/referral). A link opens the exchange's own page in
  * a new tab, carrying the referral code and nothing about the visitor.
  */

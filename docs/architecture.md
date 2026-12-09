@@ -276,7 +276,7 @@ weekend's price is the market's guess at Monday's open. A search for SPX,
 NASDAQ or NDX finds them, after any market spelled so.
 
 The trading journal (`journal`, `web/src/journal`) is the Journal button in
-the top bar (the phone's menu has it too): a view over the workspace, its
+the bottom bar (the phone's menu has it too): a view over the workspace, its
 charts left running under it. Every long or short position drawn on a chart
 is a trade in it — the drawing's entry, stop and target, and the coins its
 risk settings buy (1% of a 1,000 account, as the chart draws it, until set) —

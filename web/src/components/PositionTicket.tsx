@@ -161,7 +161,7 @@ export function PositionTicket(props: {
 
   return (
     <div class="ticket">
-      <Show when={signedIn() !== false} fallback={<p class="tnote">Strategy and notes go to the journal once you sign in with Telegram (Journal, in the top bar).</p>}>
+      <Show when={signedIn() !== false} fallback={<p class="tnote">Strategy and notes go to the journal once you sign in with Telegram (Journal, in the bottom bar).</p>}>
         <StrategyPicker value={strategy()} onChange={setStrategy} />
       </Show>
 

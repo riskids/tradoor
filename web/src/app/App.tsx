@@ -1,5 +1,6 @@
 /**
- * The shell: a command bar, the workspace, a status line, and the dialogs.
+ * The shell: the workspace, one bar under it for commands, layouts and status,
+ * and the dialogs.
  * Keyboard shortcuts go to the focused panel.
  */
 import { createEffect, createSignal, lazy, onCleanup, onMount, Show } from 'solid-js';
@@ -316,9 +317,41 @@ const SAVE_TEXT = {
 function StatusBar() {
   return (
     <footer class="statusbar">
+      <div class="brand" data-tip="tradoor" aria-label="tradoor">
+        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.1">
+          <rect x="1.8" y="3" width="7.6" height="10" rx="1" stroke-opacity="0.8" />
+          <path d="M9.4 3 L13.6 1.2 L13.6 14.8 L9.4 13 Z" fill="currentColor" fill-opacity="0.32" stroke-linejoin="round" />
+          <rect x="3.3" y="7.6" width="1.7" height="3.4" fill="currentColor" stroke="none" />
+          <rect x="6.2" y="5.6" width="1.7" height="5.2" fill="currentColor" stroke="none" />
+        </svg>
+      </div>
+      <button class="item icon" aria-label="Commands" data-tip="Commands (/ or Ctrl K)" onClick={() => setOverlay({ kind: 'palette' })}>
+        <Icon name="command" size={14} />
+      </button>
+      <LayoutsMenu />
       <span class="dim">{focusedPanel() ? panelTitle(focusedPanel()!) : ''}</span>
       <span class="spacer" />
       <span class="dim" classList={{ warn: saveState() === 'local' || saveState() === 'conflict' }}>{SAVE_TEXT[saveState()]}</span>
+      <button class="item icon" classList={{ on: journalOpen() }} aria-label="Journal" data-tip="Trading journal: every long and short position you draw" onClick={() => (setTrainingOpen(false), setJournalOpen(!journalOpen()))}>
+        <Icon name="pencil" size={14} />
+      </button>
+      <button class="item icon" classList={{ on: trainingOpen() }} aria-label="Training" data-tip="Paper trading at live prices" onClick={() => (setJournalOpen(false), setTrainingOpen(!trainingOpen()))}>
+        <Icon name="lineChart" size={14} />
+      </button>
+      <button class="item icon alerts-btn" aria-label="Alerts" data-tip="Price alerts" onClick={showAlertsPanel}>
+        <Icon name="alarm" size={13} />
+        <Show when={unread() > 0}>
+          <span class="al-badge">{unread()}</span>
+        </Show>
+      </button>
+      <Health />
+      <Clock />
+      <button class="item icon" aria-label="Settings" data-tip="Settings and colours" onClick={() => setOverlay({ kind: 'settings' })}>
+        <Icon name="settings" size={14} />
+      </button>
+      <button class="item icon" aria-label="Help" data-tip="Keyboard shortcuts (?)" onClick={() => setOverlay({ kind: 'help' })}>
+        <span>?</span>
+      </button>
     </footer>
   );
 }
@@ -452,41 +485,6 @@ export function App() {
 
   return (
     <div class="shell">
-      <header class="topbar">
-        <div class="brand" data-tip="tradoor" aria-label="tradoor">
-          <svg viewBox="0 0 16 16" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.1">
-            <rect x="1.8" y="3" width="7.6" height="10" rx="1" stroke-opacity="0.8" />
-            <path d="M9.4 3 L13.6 1.2 L13.6 14.8 L9.4 13 Z" fill="currentColor" fill-opacity="0.32" stroke-linejoin="round" />
-            <rect x="3.3" y="7.6" width="1.7" height="3.4" fill="currentColor" stroke="none" />
-            <rect x="6.2" y="5.6" width="1.7" height="5.2" fill="currentColor" stroke="none" />
-          </svg>
-        </div>
-        <button class="item icon" aria-label="Commands" data-tip="Commands (/ or Ctrl K)" onClick={() => setOverlay({ kind: 'palette' })}>
-          <Icon name="command" size={14} />
-        </button>
-        <LayoutsMenu />
-        <span class="spacer" />
-        <button class="item icon" classList={{ on: journalOpen() }} aria-label="Journal" data-tip="Trading journal: every long and short position you draw" onClick={() => (setTrainingOpen(false), setJournalOpen(!journalOpen()))}>
-          <Icon name="pencil" size={14} />
-        </button>
-        <button class="item icon" classList={{ on: trainingOpen() }} aria-label="Training" data-tip="Paper trading at live prices" onClick={() => (setJournalOpen(false), setTrainingOpen(!trainingOpen()))}>
-          <Icon name="lineChart" size={14} />
-        </button>
-        <button class="item icon alerts-btn" aria-label="Alerts" data-tip="Price alerts" onClick={showAlertsPanel}>
-          <Icon name="alarm" size={13} />
-          <Show when={unread() > 0}>
-            <span class="al-badge">{unread()}</span>
-          </Show>
-        </button>
-        <Health />
-        <Clock />
-        <button class="item icon" aria-label="Settings" data-tip="Settings and colours" onClick={() => setOverlay({ kind: 'settings' })}>
-          <Icon name="settings" size={16} />
-        </button>
-        <button class="item icon" aria-label="Help" data-tip="Keyboard shortcuts (?)" onClick={() => setOverlay({ kind: 'help' })}>
-          <span>?</span>
-        </button>
-      </header>
       <main style={{ display: 'flex', 'flex-direction': 'column', 'min-height': '0', overflow: 'hidden', position: 'relative' }}>
         <Show when={engineError()}>{(message) => <div class="banner">▲ Charts cannot be drawn: {message()}</div>}</Show>
         <Layout />
