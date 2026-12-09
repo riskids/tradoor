@@ -1056,7 +1056,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
             data-tip="Counted in coins, or in dollars at the price each level traded at"
             onChange={(e) => patchPanel(id, { footprintUnit: e.currentTarget.value })}
           >
-            <option value="coins" selected={props.panel.footprintUnit !== 'usd'}>
+            <option value="coin" selected={props.panel.footprintUnit !== 'usd'}>
               Coins
             </option>
             <option value="usd" selected={props.panel.footprintUnit === 'usd'}>

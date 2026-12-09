@@ -70,3 +70,18 @@ Deno.test('the height dragged on a footprint table comes back with the layout, i
   assertEquals(row(500), undefined);
   assertEquals(row('tall'), undefined);
 });
+
+Deno.test('a footprint counts in dollars unless the reader has picked coins since', () => {
+  const unit = (saved: unknown) => {
+    const doc = defaultWorkspace();
+    const chart = Object.values(doc.panels).find((p) => p.type === 'chart')!;
+    const back = validate(JSON.parse(JSON.stringify({ ...doc, panels: { ...doc.panels, [chart.id]: { ...chart, footprintUnit: saved } } })))!;
+    return (back.panels[chart.id] as ChartPanelState).footprintUnit;
+  };
+  for (const p of Object.values(defaultWorkspace().panels)) if (p.type === 'chart') assertEquals(p.footprintUnit, 'usd');
+  assertEquals(unit('coin'), 'coin', 'coins, picked since dollars became the default');
+  assertEquals(unit('coins'), 'usd', 'the old default, which every layout was saved with');
+  assertEquals(unit('usd'), 'usd');
+  assertEquals(unit(undefined), 'usd', 'a chart saved before there was a unit');
+  assertEquals(unit('euros'), 'usd');
+});
