@@ -84,7 +84,7 @@ export interface ChartPanelState extends PanelBase {
   footprint: boolean;
   /** How a footprint level reads: `split`, `delta` or `total`. */
   footprintMode: string;
-  /** What a footprint counts in: `coins` or `usd`. */
+  /** What a footprint counts in: `usd`, or `coin` once the reader picks coins. */
   footprintUnit: string;
   /** Ticks a footprint row covers; 0 fits the rows to the bar. */
   footprintTicks: number;
@@ -247,13 +247,13 @@ export function newPanel(type: PanelType, from?: Partial<Pick<PanelBase, 'link' 
   const base = { id: uid(type), link: from?.link ?? null, market: from?.market ?? DEFAULT_MARKET, timeframe: from?.timeframe ?? DEFAULT_TIMEFRAME };
   switch (type) {
     case 'chart':
-      return { ...base, type, studies: DEFAULT_STUDIES, hidden: 'ribbon,ema200', log: false, paneWeights: '', tpo: '', footprint: false, footprintMode: 'delta', footprintUnit: 'coins', footprintTicks: 0, footprintValueArea: true, footprintStats: true, footprintProfile: true, tpoSettings: {}, studyStyles: {}, tpoEdits: '', legendShut: false, theme: {} };
+      return { ...base, type, studies: DEFAULT_STUDIES, hidden: 'ribbon,ema200', log: false, paneWeights: '', tpo: '', footprint: false, footprintMode: 'delta', footprintUnit: 'usd', footprintTicks: 0, footprintValueArea: true, footprintStats: true, footprintProfile: true, tpoSettings: {}, studyStyles: {}, tpoEdits: '', legendShut: false, theme: {} };
     case 'watchlist':
       return { ...base, type, markets: [...DEFAULT_WATCHLIST], collapsed: [], flags: {} };
     case 'tpo':
       // Profiles read cleanest bare, as MMT draws them: no studies under them,
       // and daily profiles of 30-minute brackets, the usual daily TPO.
-      return { ...base, timeframe: from?.timeframe ?? '30m', id: uid('chart'), type: 'chart', studies: '', hidden: '', log: false, paneWeights: '', tpo: '1d', footprint: false, footprintMode: 'delta', footprintUnit: 'coins', footprintTicks: 0, footprintValueArea: true, footprintStats: true, footprintProfile: true, tpoSettings: {}, studyStyles: {}, tpoEdits: '', legendShut: false, theme: {} };
+      return { ...base, timeframe: from?.timeframe ?? '30m', id: uid('chart'), type: 'chart', studies: '', hidden: '', log: false, paneWeights: '', tpo: '1d', footprint: false, footprintMode: 'delta', footprintUnit: 'usd', footprintTicks: 0, footprintValueArea: true, footprintStats: true, footprintProfile: true, tpoSettings: {}, studyStyles: {}, tpoEdits: '', legendShut: false, theme: {} };
     case 'values':
       return { ...base, type, basis: 'volume' };
     case 'liquidations':
@@ -337,7 +337,9 @@ function readPanel(id: string, raw: unknown): Panel | null {
     if (raw.type === 'chart') {
       p.footprint = raw.footprint === true;
       if (FOOTPRINT_MODES.some((m) => m.value === raw.footprintMode)) p.footprintMode = raw.footprintMode as string;
-      if (raw.footprintUnit === 'usd') p.footprintUnit = 'usd';
+      // Dollars unless the reader chose coins. `coins` was the default every layout was saved
+      // with before dollars were, so it is nobody's choice: only `coin`, written since, is.
+      if (raw.footprintUnit === 'coin') p.footprintUnit = 'coin';
       const ticks = Number(raw.footprintTicks);
       if (Number.isFinite(ticks) && ticks >= 0 && ticks <= 1_000) p.footprintTicks = Math.round(ticks);
       for (const extra of FOOTPRINT_EXTRAS) {
