@@ -36,6 +36,12 @@ const DEFAULT_VISIBLE_BARS: f64 = 150.0;
 const MAX_SHOWN_SHORT_BARS: f64 = 1_500.0;
 const SHORT_BAR_MS: i64 = 15 * 60_000;
 const RIGHT_MARGIN_BARS: f64 = 2.0;
+/// A new timeframe comes back to the time the reader was on when that is no
+/// more than this many of its bars back.
+// ponytail: further back — a daily chart scrolled a year, then minutes — opens
+// at the newest bars as before: reaching it is months of minutes paged in.
+// Raise it, or load from the time itself, when that is asked for.
+const FOCUS_MAX_BARS: f64 = 20_000.0;
 const CLICK_SLOP: f32 = 5.0;
 /// How near an anchor handle counts as grabbing it.
 const HANDLE_HIT: f32 = 9.0;
@@ -355,6 +361,10 @@ pub struct Chart {
     log_scale: bool,
     time: TimeScale,
     view_ready: bool,
+    /// The time mid-plot when the timeframe changed, to stand there again once
+    /// the new bars reach it — and the offset and spacing the view was left
+    /// at, so a view moved by hand since lets it go.
+    focus: Option<(f64, f64, f64)>,
     pane_state: BTreeMap<Group, PaneState>,
     panes: Vec<PaneView>,
     axis_width: f32,
@@ -439,6 +449,7 @@ impl Chart {
             log_scale: false,
             time: TimeScale::new(),
             view_ready: false,
+            focus: None,
             pane_state: BTreeMap::new(),
             panes: Vec::new(),
             axis_width: MIN_AXIS_WIDTH,
@@ -527,8 +538,18 @@ impl Chart {
 
     pub fn set_timeframe(&mut self, timeframe: ChartTimeframe) {
         if timeframe != self.timeframe {
+            // The view stays where the reader had it. With the newest bar on
+            // screen that is its place and zoom; scrolled back, the time
+            // mid-plot, which the new bars are brought to as they come in.
+            let candles = self.tpo().is_none();
+            let scrolled = self.time.x(self.time.bars.saturating_sub(1) as f64) > self.time.width;
+            let focus = self.pending_focus().or_else(|| scrolled.then(|| logical_to_time(&self.times, self.time.logical(self.time.width / 2.0))).flatten());
+            let near = focus.zip(self.times.last()).is_none_or(|(t, last)| (last - t) / bar_span(timeframe) as f64 <= FOCUS_MAX_BARS);
             self.timeframe = timeframe;
-            self.view_ready = false;
+            // Profiles are built of the bars: other brackets open afresh, on square blocks.
+            let keep = self.view_ready && self.time.bars > 0 && near && candles && self.tpo().is_none();
+            self.view_ready = keep;
+            self.focus = focus.filter(|_| keep).map(|t| (t, self.time.right_offset, self.time.bar_spacing));
             self.live = None;
             self.placed.clear();
             self.draft = None;
@@ -1034,6 +1055,11 @@ impl Chart {
         self.touch();
     }
 
+    /// The time a new timeframe is still to come back to, unless the view has been moved since.
+    fn pending_focus(&self) -> Option<f64> {
+        self.focus.filter(|f| (f.1, f.2) == (self.time.right_offset, self.time.bar_spacing)).map(|f| f.0)
+    }
+
     /// The leftmost bar in view, as an index into the bars held: how far back
     /// the reader is, for the page to know when older bars can be let go.
     pub fn visible_from(&self) -> f64 {
@@ -1351,6 +1377,8 @@ impl Chart {
 
         self.time.width = f64::from(plot_w);
         self.time.bars = self.total_bars();
+        // Asked before the scale is touched below; a view reopened lets it go too.
+        let mut focus = self.pending_focus().filter(|_| self.view_ready);
         let warp = self.tpo_profiles.as_ref().filter(|_| self.tpo().is_some()).map(|p| p.warp.clone()).unwrap_or_default();
         self.time.set_warp(warp);
         let short = self.timeframe.source().interval.ms().is_some_and(|ms| ms * i64::from(self.timeframe.source().group) <= SHORT_BAR_MS);
@@ -1379,6 +1407,21 @@ impl Chart {
         } else {
             self.time.clamp();
         }
+        // While `loading`, the bars drawn are still the last timeframe's.
+        if let (Some(l), false) = (focus.and_then(|t| time_to_logical(&self.times, t)), self.loading) {
+            if l >= 0.0 {
+                // Its bars are in: the time stands mid-plot again, the newest
+                // bar left no more room than a chart opens with.
+                self.time.scroll_to(l, self.time.width / 2.0);
+                self.time.right_offset = self.time.right_offset.min(RIGHT_MARGIN_BARS);
+                focus = None;
+            } else {
+                // Older than the oldest bar held: the view waits on that one,
+                // which asks for the bars before it as scrolling there would.
+                self.time.scroll_to(-0.5, 0.0);
+            }
+        }
+        self.focus = focus.map(|t| (t, self.time.right_offset, self.time.bar_spacing));
 
         // A TPO chart opens on square blocks, as MMT's do: the fewest of the newest
         // profiles — a week's worth or more — whose prices fit at a row as tall as
@@ -3457,6 +3500,69 @@ mod tests {
         // The live hour opens a bracket in the current day, or starts the next day.
         assert!(session.periods.len() == before + 1 || session.periods.len() == 1, "the forming bracket is part of the profile");
         assert_eq!(*session.periods.last().unwrap(), last.open_time + HOUR);
+    }
+
+    #[test]
+    fn a_new_timeframe_keeps_the_view_where_the_reader_had_it() {
+        const NOW: i64 = 1_800_000_000_000;
+        let end = candles(1500)[1499].open_time + HOUR;
+        let bars = |n: usize, ms: i64| -> Vec<Candle> {
+            (0..n).map(|i| Candle { open_time: end - (n - i) as i64 * ms, open: 100.0, high: 101.0, low: 99.0, close: 100.5, volume: 1.0, quote_volume: None, taker_buy_volume: None }).collect()
+        };
+        let mid = |c: &Chart| logical_to_time(&c.times, c.time.logical(c.time.width / 2.0)).unwrap();
+        let scrolled = |by: f64| {
+            let mut c = Chart::new(ChartTimeframe::H1);
+            c.resize(1000.0, 600.0, 1.0);
+            c.set_candles(candles(1500));
+            c.render(NOW);
+            c.time.pan(by * c.time.bar_spacing);
+            c.render(NOW);
+            c.take_events();
+            c
+        };
+
+        // The newest bar on screen: its place and the zoom stay.
+        let mut c = scrolled(0.0);
+        c.wheel(400.0, 200.0, 0.0, 240.0);
+        let (offset, spacing) = (c.time.right_offset, c.time.bar_spacing);
+        c.set_timeframe(ChartTimeframe::M15);
+        c.set_candles(bars(2000, HOUR / 4));
+        c.render(NOW);
+        assert_eq!((c.time.right_offset, c.time.bar_spacing), (offset, spacing));
+
+        // Scrolled back: the time mid-plot is mid-plot on the new bars.
+        let mut c = scrolled(200.0);
+        let (at, spacing) = (mid(&c), c.time.bar_spacing);
+        c.set_timeframe(ChartTimeframe::M15);
+        // Bars that stop short of it: the view waits on the oldest and asks for more…
+        c.set_candles(bars(300, HOUR / 4));
+        c.render(NOW);
+        assert!(c.time.visible().0.abs() < 1.0, "on the oldest bar held");
+        assert!(c.take_events().iter().any(|e| matches!(e, Event::NeedHistory { .. })));
+        // …and is there once they are in, at the zoom it had.
+        c.set_candles(bars(2000, HOUR / 4));
+        c.render(NOW);
+        assert!((mid(&c) - at).abs() < 1.0, "{} is not {at}", mid(&c));
+        assert_eq!(c.time.bar_spacing, spacing);
+        assert_eq!(c.focus, None);
+
+        // Moved by hand while it waited, the view is left where the reader put it.
+        let mut c = scrolled(200.0);
+        c.set_timeframe(ChartTimeframe::M15);
+        c.set_candles(bars(300, HOUR / 4));
+        c.render(NOW);
+        c.time.pan(-300.0);
+        let offset = c.time.right_offset;
+        c.set_candles(bars(2000, HOUR / 4));
+        c.render(NOW);
+        assert_eq!(c.time.right_offset, offset);
+
+        // Further back than is worth paging in, it opens at the newest bars.
+        let mut c = scrolled(1200.0);
+        c.set_timeframe(ChartTimeframe::M1);
+        c.set_candles(bars(2000, HOUR / 60));
+        c.render(NOW);
+        assert_eq!(c.time.right_offset, RIGHT_MARGIN_BARS);
     }
 
     #[test]

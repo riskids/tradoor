@@ -149,6 +149,12 @@ impl TimeScale {
         self.clamp();
     }
 
+    /// Scroll so `logical` stands at `x`, the spacing as it is.
+    pub fn scroll_to(&mut self, logical: f64, x: f64) {
+        self.right_offset = self.column(logical) - 0.5 + (self.width - x) / self.bar_spacing - self.column(self.bars as f64 - 1.0);
+        self.clamp();
+    }
+
     /// Changes the warp keeping the bar at the right edge where it was.
     pub fn set_warp(&mut self, warp: Vec<(f64, f64)>) {
         if warp == self.warp {

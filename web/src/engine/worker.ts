@@ -218,6 +218,8 @@ class Slot {
   private priceTimer: ReturnType<typeof setTimeout> | undefined;
   /** Waiting on the first candles of a market just chosen. */
   private fresh = false;
+  /** The candles waited on are another market's: the view opens anew for them. */
+  private reopen = false;
   /** The closed bars of the market chosen are drawn: until they are, the
    *  forming bar waits, for the chart on screen is still the last market's. */
   private candlesIn = false;
@@ -454,6 +456,8 @@ class Slot {
     if (market === this.market && timeframe === this.timeframe && bars === this.bars && !this.status.error) return;
     this.detach();
     const gen = this.gen;
+    // A market asked for and not yet drawn is still owed its opening view.
+    this.reopen = market !== this.market || (this.fresh && this.reopen);
     this.market = market;
     this.timeframe = timeframe;
     this.bars = bars;
@@ -628,10 +632,11 @@ class Slot {
     this.engine.set_candles(k.time, k.open, k.high, k.low, k.close, k.volume, k.taker_buy_volume, this.oldest && k === all);
     if (this.fresh && k.time.length > 0) {
       // A market of its own opens at its own last bars, not where the one
-      // before was scrolled to.
+      // before was scrolled to. Another timeframe of the same market keeps
+      // the view: the engine holds the time the reader was on.
       this.fresh = false;
       this.engine.set_loading(false);
-      this.engine.reset_view();
+      if (this.reopen) this.engine.reset_view();
     }
     // A bar longer than a day opens before the week, month or year it sits in,
     // so key levels read the daily bars it was folded from where there are any.
