@@ -7,7 +7,7 @@ import { doc, activeLayoutId, autosave, layouts, openLayout, refreshLayouts, sav
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
 const RECENT = 5;
 
-/** Topbar button + dropdown for saving, copying, creating and opening layouts. */
+/** Bottom bar button + dropdown for saving, copying, creating and opening layouts. */
 export function LayoutsMenu() {
   const [open, setOpen] = createSignal(false);
   useDismiss(open, () => setOpen(false));

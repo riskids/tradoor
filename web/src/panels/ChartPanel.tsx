@@ -1009,23 +1009,30 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         </button>
         <Show when={!props.training}>
         <span class="sep" />
-        <div class="segmented" data-tip="Candles, the footprint's own volume by price, or TPO profiles — the candles are the brackets, the split is how long a profile runs">
-          <button class="seg" classList={{ on: !split() && !footprintOn() }} onClick={() => patchPanel(id, { tpo: '', footprint: false })}>
+        <select
+          class="tb"
+          data-tip="Candles, the footprint's own volume by price, or TPO profiles — the candles are the brackets, the split is how long a profile runs"
+          onChange={(e) => {
+            const v = e.currentTarget.value;
+            patchPanel(id, { tpo: v === 'f' ? '' : v, footprint: v === 'f' });
+          }}
+        >
+          <option value="" selected={!split() && !footprintOn()}>
             Candles
-          </button>
+          </option>
           <Show when={footprintable()}>
-            <button class="seg" classList={{ on: footprintOn() }} onClick={() => patchPanel(id, { tpo: '', footprint: true })}>
+            <option value="f" selected={footprintOn()}>
               Footprint
-            </button>
+            </option>
           </Show>
           <For each={TPO_SPLITS.filter((s) => tpoFits(s.value, timeframe()))}>
             {(s) => (
-              <button class="seg" classList={{ on: split() === s.value }} onClick={() => patchPanel(id, { tpo: s.value, footprint: false })}>
+              <option value={s.value} selected={split() === s.value}>
                 TPO · {s.label}
-              </button>
+              </option>
             )}
           </For>
-        </div>
+        </select>
         </Show>
         <Show when={footprintOn()}>
           <span class="sep" />

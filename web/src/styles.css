@@ -76,21 +76,24 @@ kbd { border: 1px solid var(--border); background: var(--surface-2); padding: 0 
 @media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
 
 /* ------------------------------------------------------------ shell */
-.shell { display: grid; grid-template-rows: 38px minmax(0, 1fr) 20px; height: 100%; }
-.topbar { display: flex; align-items: stretch; border-bottom: 1px solid var(--border); background: var(--bg); min-width: 0; }
-.brand { display: flex; align-items: center; gap: 6px; padding: 0 12px; color: var(--text); font-weight: 600; font-size: 12px; }
+.shell { display: grid; grid-template-rows: minmax(0, 1fr) 24px; height: 100%; }
+/* The one bar of the app, under the workspace: logo, commands and layouts at
+   its left, the focused panel and the save state, the rest at its right. */
+.statusbar { display: flex; align-items: stretch; border-top: 1px solid var(--border); background: var(--bg); min-width: 0; }
+.statusbar > .dim { align-self: center; flex: none; padding: 0 8px; font-size: 10px; white-space: nowrap; }
+.statusbar > .dim:first-of-type { flex: 0 1 auto; min-width: 0; overflow-x: clip; text-overflow: ellipsis; }
+.brand { display: flex; align-items: center; padding: 0 8px; }
 .brand svg { color: #fff; }
-.topbar .item { display: flex; align-items: center; gap: 6px; padding: 0 9px; border-left: 1px solid var(--border); font-size: 11px; color: var(--muted); white-space: nowrap; }
-.topbar button.item:hover { color: var(--text); background: var(--surface-3); }
-.topbar button.item.on { color: var(--text); background: var(--surface-3); }
+.statusbar .item { display: flex; align-items: center; gap: 6px; padding: 0 9px; border-left: 1px solid var(--border); font-size: 11px; color: var(--muted); white-space: nowrap; }
+.statusbar button.item:hover { color: var(--text); background: var(--surface-3); }
+.statusbar button.item.on { color: var(--text); background: var(--surface-3); }
 /* A button that is only an icon, or the help's question mark: square to the bar, its mark in the middle. */
-.topbar .item.icon { justify-content: center; min-width: 34px; padding: 0 8px; }
-.statusbar { display: flex; align-items: center; gap: 12px; padding: 0 8px; border-top: 1px solid var(--border); background: var(--bg); font-size: 10px; color: var(--dim); white-space: nowrap; overflow: hidden; }
+.statusbar .item.icon { justify-content: center; min-width: 28px; padding: 0 6px; }
 /* Text in the bars of fixed height sits on its cap height, not on the font's
    whole line box: digits and capitals carry no descender, so a line box leaves
    the space under them empty and the text reads a pixel or two high — plain to
    see beside a chip's border. A browser without `text-box` keeps today's look. */
-.brand span, .topbar .item span, .topbar .item kbd, .statusbar span, .tab span, .live .num, .live .state { text-box: trim-both cap alphabetic; }
+.statusbar > .dim, .statusbar .item span, .tab span, .live .num, .live .state { text-box: trim-both cap alphabetic; }
 /* So does a label beside the icon it is centred with, and a chip's text in its border. */
 button:has(> svg) > span, .venue-name, .sig-score .div { text-box: trim-both cap alphabetic; }
 .banner { padding: 3px 8px; border-bottom: 1px solid var(--border); background: color-mix(in oklab, var(--bear) 12%, transparent); color: var(--bear); font-size: 11px; }
@@ -314,16 +317,10 @@ input.box:focus { border-color: var(--muted); outline: 0; }
 .tb { display: inline-flex; align-items: center; gap: 4px; padding: 2px 5px; font-size: 11px; color: var(--muted); }
 .tb:hover:not(:disabled) { color: var(--text); background: var(--surface-3); }
 .tb.on { background: var(--surface-3); color: var(--text); }
-/* Candles / Footprint / TPO, as TV's segmented text toggle: one bar, the
-   current choice lit, the rest plain until hovered. */
-/* The segment row gives way first, so the price and the ⋯ menu at the right end never fall off. */
+/* A choice in the toolbar is as wide as what it shows, not as its longest option. */
+.toolbar select.tb { field-sizing: content; }
 .toolbar > * { flex: none; }
-.toolbar > .segmented { flex: 0 1 auto; min-width: 0; overflow: hidden; }
 .toolbar > .spacer { flex: 1 1 0; min-width: 4px; }
-.segmented { display: inline-flex; align-items: center; gap: 1px; }
-.seg { padding: 2px 6px; font-size: 11px; color: var(--muted); white-space: nowrap; }
-.seg:hover:not(.on) { color: var(--text); background: var(--surface-3); }
-.seg.on { color: var(--text); font-weight: 600; }
 /* The chart's watchlist button: a star, filled once the market is in it. TV
    draws no colour into it — the fill alone says it is listed. */
 .wl-toggle.in, .wl-toggle.in:hover:not(:disabled) { color: var(--muted); }
@@ -509,11 +506,10 @@ table.venues tr.off td { color: var(--dim); }
 .mdrawer .cap { padding: 8px 16px 2px; color: var(--dim); font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; }
 
 @media (max-width: 760px) {
-  /* The chart's own toolbar is the top of the app; the desktop bar above it
-     only took height, and everything on it is in the menu. Its row goes with
-     it, or the grid would hand the space to the row below. */
+  /* Everything the bar holds besides its two lines of status is in the menu:
+     here it is the thin status line again. */
   .shell { grid-template-rows: minmax(0, 1fr) 20px; }
-  .topbar { display: none; }
+  .statusbar .brand, .statusbar .lay-wrap, .statusbar .item { display: none; }
   /* A toolbar wider than a phone scrolls sideways instead of cutting its end off. */
   .toolbar { flex: 0 0 34px; height: 34px; overflow-x: auto; scrollbar-width: none; }
   .toolbar::-webkit-scrollbar { display: none; }
@@ -803,7 +799,7 @@ table.venues tr.off td { color: var(--dim); }
 @keyframes toast-in { from { opacity: 0; transform: translateY(6px); } }
 
 /* ------------------------------------------------------------ partner exchanges */
-.topbar .ref-btn svg, .mdrawer .ref-item svg { color: var(--primary); }
+.mdrawer .ref-item svg { color: var(--primary); }
 .ref-intro { margin: 0; padding: 12px 14px 10px; color: var(--muted); font-size: 12px; line-height: 1.55; }
 .ref-list { display: flex; flex-direction: column; gap: 6px; padding: 0 14px 14px; }
 .ref-row { display: flex; align-items: center; gap: 12px; padding: 11px 12px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); text-decoration: none; transition: border-color 0.12s, background 0.12s; }
@@ -1142,9 +1138,10 @@ textarea.jr-in { resize: vertical; line-height: 1.5; }
 }
 
 /* ------------------------------------------------------------ layouts menu and dialogs */
-.lay-wrap { position: relative; display: flex; align-items: stretch; }
+.lay-wrap { position: relative; display: flex; align-items: stretch; border-right: 1px solid var(--border); }
 .lay-name { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
-.menu.lay-menu { top: 100%; left: 0; min-width: 260px; max-width: calc(100vw - 16px); }
+/* Opens upward from the bar at the bottom, and scrolls in a window too short for it. */
+.menu.lay-menu { bottom: 100%; left: 0; min-width: 260px; max-width: calc(100vw - 16px); max-height: calc(100vh - 32px); overflow-y: auto; }
 .lay-menu button.dim { color: var(--muted); }
 .lay-menu kbd { background: none; border: 0; color: var(--dim); }
 .lay-label { display: flex; align-items: center; gap: 6px; }
