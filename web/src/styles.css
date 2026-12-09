@@ -781,6 +781,8 @@ table.venues tr.off td { color: var(--dim); }
 .al-form .al-checks label { display: flex; gap: 4px; color: var(--text); }
 .al-checks input { margin: 0; accent-color: var(--primary); }
 .al-form input, .al-form select { min-width: 0; padding: 3px 6px; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); outline: none; }
+/* The global select is 18px tall, which cuts the text off under this form's padding: one height for every field. */
+.al-form select, .al-form input:not([type=checkbox]) { box-sizing: border-box; height: 24px; }
 .al-form input:focus, .al-form select:focus { border-color: var(--primary); }
 .al-form-actions { display: flex; justify-content: flex-end; gap: 6px; }
 
