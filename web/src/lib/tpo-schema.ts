@@ -58,6 +58,7 @@ export const TPO_SECTIONS: readonly TpoSection[] = [
       color('startColor', 'Start block color'),
       color('endColor', 'End block color'),
       bool('hideText', 'Hide Text', 'No POC, VAH, VAL, PH or PL names'),
+      bool('candles', 'Show Candles', 'The chart’s candles drawn over the profiles, as TradingView has them. A profile is then as wide as its candles, so Profile spacing is not used'),
       number('spacing', 'Profile spacing', 0, 50, 1, 'Columns between neighbouring profiles'),
     ],
   },

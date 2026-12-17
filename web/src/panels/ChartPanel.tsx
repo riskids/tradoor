@@ -1145,6 +1145,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
             <hr />
             <For
               each={[
+                { key: 'candles', label: 'Candles' },
                 { key: 'poc', label: 'Point of control' },
                 { key: 'vaRays', label: 'Value area rays' },
                 { key: 'singlePrints', label: 'Single prints' },
