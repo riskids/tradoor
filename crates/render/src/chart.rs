@@ -1795,7 +1795,8 @@ impl Chart {
         for (index, study) in self.visible_studies().filter(|(_, s)| matches!(s.kind, StudyKind::Dvwap | StudyKind::Wvwap | StudyKind::Mvwap)) {
             self.paint_study_lines(f, &price.scale, index, study, i0, i1, body);
         }
-        for i in (i0..=i1).filter(|_| !tpo && !foot) {
+        // Over TPO profiles too, when their settings ask for candles.
+        for i in (i0..=i1).filter(|_| (!tpo || self.tpo_settings.candles) && !foot) {
             let Some(b) = self.bar(i) else { continue };
             let s = &price.scale;
             let x = f.snap(self.time.x(i as f64) as f32);
@@ -3423,6 +3424,23 @@ mod tests {
 
         c.set_tpo("");
         assert!(painted(c.render(1_800_000_000_000), candle) > 0, "and candles again");
+    }
+
+    #[test]
+    fn a_tpo_chart_draws_its_candles_over_the_profiles_when_asked() {
+        let mut c = chart();
+        let t = Theme::default();
+        let candle = t.bull.with_alpha(t.candle_alpha);
+        c.set_tpo("1d");
+        c.set_tpo_settings("candles=1");
+        let frame = c.render(1_800_000_000_000);
+        assert!(painted(frame, candle) > 0, "candle bodies over the profiles");
+        assert!(painted(frame, t.tpo_poc) > 0, "and the profiles' levels still drawn");
+        // Every bar a column wide, so a candle stands where it would on a candle chart.
+        let (a, b) = (c.time.x(100.0), c.time.x(101.0));
+        assert!((b - a - c.time.bar_spacing).abs() < 1e-6, "{a} then {b}");
+        c.set_tpo_settings("");
+        assert_eq!(painted(c.render(1_800_000_000_000), candle), 0, "and profiles alone again");
     }
 
     #[test]

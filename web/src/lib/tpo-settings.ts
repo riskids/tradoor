@@ -26,6 +26,7 @@ export const TPO_DEFAULTS: Readonly<Record<string, string>> = {
   startColor: THEMED,
   endColor: THEMED,
   hideText: flag(false),
+  candles: flag(false),
   spacing: '5',
   // Session
   sessions: DEFAULT_SESSIONS,

@@ -288,6 +288,10 @@ pub struct Settings {
     pub start_color: Option<Color>,
     pub end_color: Option<Color>,
     pub hide_text: bool,
+    /// The chart's candles over the profiles, as TradingView lays a session's
+    /// profile behind its candles: a profile then takes a column a bar, so
+    /// every candle stands at its own time.
+    pub candles: bool,
     /// Columns between neighbouring profiles.
     pub spacing: u32,
     // Session
@@ -377,6 +381,7 @@ impl Default for Settings {
             start_color: None,
             end_color: None,
             hide_text: false,
+            candles: false,
             spacing: 5,
             sessions: Session::parse_list(DEFAULT_SESSIONS),
             session_header: false,
@@ -472,6 +477,7 @@ impl Settings {
             "startColor" => apply!(self.start_color, color().map(Some)),
             "endColor" => apply!(self.end_color, color().map(Some)),
             "hideText" => apply!(self.hide_text, flag()),
+            "candles" => apply!(self.candles, flag()),
             "spacing" => apply!(self.spacing, v.parse::<u32>().ok().filter(|n| *n <= 50)),
             "sessions" => self.sessions = Session::parse_list(v),
             "sessionHeader" => apply!(self.session_header, flag()),
@@ -540,7 +546,8 @@ impl Settings {
             row_ticks: self.row_ticks,
             va_pct: self.va_pct.to_bits(),
             ib_candles: self.ib_candles,
-            spacing: self.spacing,
+            // Under candles there is no space between profiles, whatever is set.
+            spacing: if self.candles { u32::MAX } else { self.spacing },
             vp: (self.vp, self.vp_right, self.vp_width.to_bits(), self.vp_va_pct.to_bits()),
             sessions: self.sessions.iter().map(|s| (s.start, s.end, s.color.r, s.color.g, s.color.b)).collect(),
         }
@@ -901,7 +908,10 @@ pub fn build(bars: &[Candle], period: Period, tick: f64, flow: &[footprint::Bar]
             first,
             last,
             offsets: indices.iter().map(|i| i - first).collect(),
-            columns: block_columns as f64 + vp_columns + f64::from(settings.spacing),
+            // Under candles a column a bar, the blocks from its left and the volume
+            // against its right, inside it: no space between profiles, as there is
+            // none between a day's candles and the next's.
+            columns: if settings.candles { (last - first + 1) as f64 } else { block_columns as f64 + vp_columns + f64::from(settings.spacing) },
             block_columns,
             widest,
             volume,
@@ -926,7 +936,7 @@ pub fn build(bars: &[Candle], period: Period, tick: f64, flow: &[footprint::Bar]
         let (from, to) = (p.first as f64, (p.last + 1) as f64);
         if warp.is_empty() || from > edge {
             if !warp.is_empty() {
-                column += (from - edge) * OUTSIDE_COLUMNS;
+                column += (from - edge) * if settings.candles { 1.0 } else { OUTSIDE_COLUMNS };
             }
             warp.push((from, column));
         }
@@ -1401,6 +1411,21 @@ mod tests {
         assert_eq!(p.warp, vec![(0.0, 0.0), (21.0, a.columns), (27.0, a.columns + b.columns)]);
         let expanded = build_day(&bars, &s, &Edits { expanded: vec![0], ..Edits::default() });
         assert_eq!(expanded.list[0].columns, 21.0 + 3.0, "expanded, a column a bracket");
+    }
+
+    #[test]
+    fn under_candles_a_profile_takes_a_column_a_bar() {
+        let mut bars = day();
+        for i in 24..30 {
+            bars.push(bar(i, 110.0, 115.0, 5.0));
+        }
+        let s = Settings::parse("rowTicks=10;candles=1");
+        assert!(s.candles && !Settings::default().candles, "profiles alone until asked for");
+        let p = build_day(&bars, &s, &Edits::default());
+        // 21 bars, then six: every bar edge on its own column, no space between the days.
+        assert_eq!(p.warp, vec![(0.0, 0.0), (21.0, 21.0), (27.0, 27.0)]);
+        assert!(p.list[0].widest < 21, "the blocks themselves stay stacked");
+        assert!(!p.fresh(Period::Day, &bars, &[], &Settings { candles: false, ..s.clone() }, &Edits::default()), "turning candles off lays the profiles out again");
     }
 
     #[test]
