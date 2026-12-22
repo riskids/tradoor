@@ -40,6 +40,7 @@ const OpenInterestSettings = lazy(() => import('../components/OpenInterestSettin
 const StudySettings = lazy(() => import('../components/StudySettings').then((m) => ({ default: m.StudySettings })));
 const AlertStyleSettings = lazy(() => import('../components/AlertStyleSettings').then((m) => ({ default: m.AlertStyleSettings })));
 const DrawingToolbar = lazy(() => import('../components/DrawingToolbar').then((m) => ({ default: m.DrawingToolbar })));
+const LineText = lazy(() => import('../components/DrawingToolbar').then((m) => ({ default: m.LineText })));
 
 const TOOLS: { kind: string; icon: IconName; title: string }[] = [
   { kind: '', icon: 'pointer', title: 'Select and pan (Esc) — click a drawing to select it, then Delete to remove it' },
@@ -254,6 +255,8 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   const [styleSnapshot, setStyleSnapshot] = createSignal<Record<string, string> | null>(null);
   /** The drawing whose settings dialog is open. */
   const [editing, setEditing] = createSignal<number | null>(null);
+  /** The trendline whose text is being typed on the line itself, and where its box stands. */
+  const [typing, setTyping] = createSignal<{ id: number; x: number; y: number } | null>(null);
   /** The chart's menu, and the TPO profile it was opened on, if any. */
   const [menu, setMenu] = createSignal<{ x: number; y: number; tpo?: TpoHover } | null>(null);
   /** The profile menu's prices, folded out. */
@@ -705,6 +708,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         setSelected(null);
         setDrawError(null);
         setEditing(null);
+        setTyping(null);
       });
       if (!prev || prev[0] !== m || prev[2] !== kind) {
         // Steps are about this chart's drawings.
@@ -832,6 +836,23 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     return d ?? null;
   };
   const restyle = (d: Drawing, patch: Style) => void changeDrawing(d.id, { style: { ...d.style, ...patch } });
+
+  /** The trendline whose text is being typed, or whose text the pointer is on: as
+   *  on TradingView, "Add text" comes up there, and a click types on the line. */
+  const textSpot = () => {
+    const at = typing() ?? (editing() === null ? legend()?.text : null);
+    // Saved ones only: a line still on its way to the server has no id to save text under.
+    const d = at && at.id >= 0 ? drawings().find((x) => x.id === at.id) : undefined;
+    return at && d ? { ...at, d } : null;
+  };
+  /** What was typed becomes the line's text; emptied, the line has none. */
+  const commitText = (value: string) => {
+    const t = typing();
+    const d = t && drawings().find((x) => x.id === t.id);
+    setTyping(null);
+    const label = value.trim() || null;
+    if (d && label !== d.label) void changeDrawing(d.id, { label });
+  };
 
   /** The settings dialog shows each change on the chart before it is saved. */
   const previewDrawing = (drawingId: number, patch: DrawingPatch) =>
@@ -1468,6 +1489,20 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           </Show>
           <Show when={editing() === null && selectedDrawing()}>
             {(d) => <DrawingToolbar drawing={d()} onRestyle={(patch) => restyle(d(), patch)} onSettings={() => setEditing(d().id)} onDelete={() => void deleteDrawing(d().id)} />}
+          </Show>
+          <Show when={textSpot()}>
+            {(s) => (
+              <LineText
+                drawing={s().d}
+                x={s().x}
+                y={s().y}
+                size={Number(props.panel.theme[FONT_PX.name] ?? FONT_PX.value) - 1}
+                typing={typing() !== null}
+                onType={() => setTyping(s())}
+                onCommit={commitText}
+                onCancel={() => setTyping(null)}
+              />
+            )}
           </Show>
           <Show when={clock()}>
             {(c) => (

@@ -26,6 +26,8 @@ export interface Legend {
   footprint: { time: number; price: number; step: number; buy: number; sell: number; x: number; y: number } | null;
   /** The TPO profile under the pointer, for the menu on it. */
   tpo: TpoHover | null;
+  /** The trendline under the pointer, and the middle of it: where its text goes. */
+  text: { id: number; x: number; y: number } | null;
 }
 
 /** A TPO profile under the pointer: when it runs, its neighbours' starts, how it

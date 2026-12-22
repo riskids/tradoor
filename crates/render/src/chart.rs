@@ -189,6 +189,9 @@ pub struct Legend {
     pub footprint: Option<FootprintCell>,
     /// The TPO profile under the pointer, for the page's menu on it.
     pub tpo: Option<tpo::Hover>,
+    /// The trendline under the pointer, and the middle of it, where its text
+    /// goes: the page hangs its "Add text" there, and the box typed into.
+    pub text: Option<(i64, f32, f32)>,
 }
 
 /// One footprint row under the pointer: its bar, the prices it covers, what
@@ -2363,7 +2366,18 @@ impl Chart {
                 .tpo_hovered()
                 .filter(|_| self.tool.is_none())
                 .and_then(|(k, bar)| tpo::hover(self.tpo_profiles.as_ref()?, &self.tpo_settings, k, self.bar(bar).map(|b| (bar, b.time)))),
+            text: self.crosshair.filter(|_| self.tool.is_none() && matches!(self.drag, Drag::None)).and_then(|(x, y)| self.text_at(x, y)),
         }
+    }
+
+    /// The trendline under the pointer, and the middle of it: where its text
+    /// is painted (drawings::paint), and where the page offers to type it.
+    fn text_at(&self, x: f32, y: f32) -> Option<(i64, f32, f32)> {
+        let id = self.drawing_at(x, y)?;
+        let d = self.drawings.iter().find(|d| d.id == Some(id) && d.kind == DrawingKind::Trendline)?;
+        let p = self.place(d, false)?.points;
+        let (a, b) = (*p.first()?, *p.get(1)?);
+        Some((id, (a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0))
     }
 
     /// A study's figure as its pane labels it: the instrument's decimals for
@@ -4315,6 +4329,29 @@ mod tests {
         c.set_drawings(vec![d]);
         let texts: Vec<String> = c.render(0).texts.iter().map(|t| t.text.clone()).filter(|t| t.ends_with('°')).collect();
         assert_eq!(texts, vec!["45.0°".to_string()]);
+    }
+
+    #[test]
+    fn a_trendlines_text_is_found_under_the_pointer_at_its_middle() {
+        let mut c = chart();
+        let line = DrawingShape::new(Some(3), DrawingKind::Trendline, vec![c.anchor_at(200.0, 300.0).unwrap(), c.anchor_at(400.0, 300.0).unwrap()]);
+        let zone = DrawingShape::new(Some(4), DrawingKind::Rect, vec![c.anchor_at(500.0, 100.0).unwrap(), c.anchor_at(600.0, 150.0).unwrap()]);
+        c.set_drawings(vec![line, zone]);
+        c.pointer_move(220.0, 296.0);
+        let (id, x, y) = c.legend().text.expect("on the line");
+        assert!(id == 3 && (x - 300.0).abs() < 1.0 && (y - 300.0).abs() < 1.0, "{id} {x} {y}: the middle of it, wherever on it the pointer is");
+        c.pointer_move(300.0, 280.0);
+        assert_eq!(c.legend().text, None, "off the line");
+        c.pointer_move(550.0, 125.0);
+        assert_eq!(c.legend().text, None, "a zone has no text on a line");
+        c.drawings[0].style = DrawingStyle::from_pairs([("locked", "1")]);
+        c.pointer_move(300.0, 300.0);
+        assert_eq!(c.legend().text, None, "the pointer passes through a locked one");
+        c.drawings[0].style = DrawingStyle::default();
+        assert!(c.legend().text.is_some());
+        c.set_tool(Some(DrawingKind::Trendline));
+        c.pointer_move(300.0, 300.0);
+        assert_eq!(c.legend().text, None, "nor while a tool is armed");
     }
 
     #[test]

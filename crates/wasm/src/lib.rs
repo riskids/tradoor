@@ -524,6 +524,16 @@ impl ChartEngine {
             }
             None => set(&o, "tpo", JsValue::NULL),
         }
+        match l.text {
+            Some((id, x, y)) => {
+                let t = obj();
+                set(&t, "id", id as f64);
+                set(&t, "x", f64::from(x));
+                set(&t, "y", f64::from(y));
+                set(&o, "text", t);
+            }
+            None => set(&o, "text", JsValue::NULL),
+        }
         o.into()
     }
 
