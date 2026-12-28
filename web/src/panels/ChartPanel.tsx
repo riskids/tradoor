@@ -28,7 +28,7 @@ import { serializeTpo, tpoValue, withTpoValue } from '../lib/tpo-settings';
 import { isRatio, symbolOf, venueLabel } from '../lib/markets';
 import { alertState, createAlert, deleteAlert, digitsFor, editAlert, styleAlert, tell, titleOf } from '../lib/alerts';
 import { toast } from '../lib/toasts';
-import { CHART_EXTRAS, CHART_THEME, FONT_PX } from '../lib/theme';
+import { CHART_EXTRAS, CHART_THEME, FONT_PX, WATERMARK_ON } from '../lib/theme';
 import { TIMEFRAMES, tfLabel, tfLonger, tfMs, tfName } from '../lib/timeframes';
 import { remapStudyStyles, serializeStudyStyles, TPO_SPLITS, tpoFits, type ChartPanelState } from '../workspace/model';
 import { canSplit, mergeLeft, mergeRight, splitProfile, toggleExpanded } from '../lib/tpo-edits';
@@ -610,6 +610,8 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     );
   });
   for (const t of [...CHART_THEME, ...CHART_EXTRAS, FONT_PX]) createEffect(() => send({ t: 'theme', id: sid, key: t.name, value: props.panel.theme[t.name] ?? t.value }));
+  // The watermark's words, as TradingView writes them: ticker and timeframe, and under them what the market is on. Empty: none.
+  createEffect(() => send({ t: 'theme', id: sid, key: 'watermarkText', value: props.panel.theme[WATERMARK_ON] ? `${symbolOf(market())}, ${tfLabel(timeframe())}\n${venueLabel(market())}` : '' }));
   createEffect(() => send({ t: 'studies', id: sid, value: props.panel.studies }));
   createEffect(() => send({ t: 'hidden', id: sid, value: props.panel.hidden }));
   createEffect(() => send({ t: 'log', id: sid, value: props.panel.log }));
