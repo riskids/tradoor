@@ -70,6 +70,12 @@ struct Cli {
     /// Without it the Telegram section of Settings says it is not set up.
     #[arg(long, env = "TRADOOR_TELEGRAM_TOKEN", default_value = "")]
     telegram_token: String,
+    /// An OANDA v20 API token, for gold (`index:XAUUSD`). Without it gold is not listed.
+    #[arg(long, env = "TRADOOR_OANDA_TOKEN", default_value = "")]
+    oanda_token: String,
+    /// OANDA's API the token is for: a live account's is https://api-fxtrade.oanda.com.
+    #[arg(long, env = "TRADOOR_OANDA_REST", default_value = "https://api-fxpractice.oanda.com")]
+    oanda_rest: String,
     /// The site's address (https://your-domain), for the link in a Telegram
     /// message that opens its chart. Without it the messages carry none.
     #[arg(long, env = "TRADOOR_SITE_URL", default_value = "")]
@@ -160,7 +166,7 @@ async fn main() -> anyhow::Result<()> {
             let sessions = session::Sessions::load(pool.clone()).await?;
             let telegram = if token.is_empty() { None } else { Some(telegram::Telegram::start(pool.clone(), token, &doh, sessions.clone())?) };
             let catalog = Arc::new(catalog::Catalog::new(cli.binance_spot_rest.clone(), &doh)?);
-            let indices = indices::Indices::start(pool.clone(), &doh)?;
+            let indices = indices::Indices::start(pool.clone(), &doh, (cli.oanda_rest.trim_end_matches('/').to_string(), cli.oanda_token.trim().to_string()))?;
             catalog.list_indices(indices.clone());
             catalog.keep_fresh();
             alert_watch::start(pool.clone(), doh.clone(), catalog.clone(), telegram.clone());

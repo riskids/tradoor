@@ -13,7 +13,10 @@
 //! Cboe's: its daily bars since 1990 from the CSV it publishes, read every
 //! hour, and its delayed quote every minute — the day's own bar until the
 //! history carries it (`index_bar`), and each new value as a point
-//! (`index_tick`), from which its bars shorter than a day are drawn.
+//! (`index_tick`), from which its bars shorter than a day are drawn. Gold,
+//! the rupiah, Jakarta's composite, the S&P 500 and crude oil are kept the
+//! same way: gold's days from OANDA with the server's token, the others' from
+//! Yahoo's chart API, each read every minute.
 //!
 //! Made to answer fast however long the recording grows: the caps are rolled
 //! up by the hour each minute (`index_hour`), so an hour's bars and longer
@@ -52,6 +55,7 @@ const COINS: &str = "https://api.coingecko.com/api/v3/coins/markets?vs_currency=
 const STABLECOINS: &str = "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&category=stablecoins&per_page=250&page=1";
 const VIX_HISTORY: &str = "https://cdn.cboe.com/api/global/us_indices/daily_prices/VIX_History.csv";
 const VIX_QUOTE: &str = "https://cdn.cboe.com/api/global/delayed_quotes/quotes/_VIX.json";
+const YAHOO: &str = "https://query1.finance.yahoo.com/v8/finance/chart";
 
 const READ_EVERY: Duration = Duration::from_secs(60);
 /// Reads between two of the stablecoins' worth, and of the VIX's history.
@@ -81,11 +85,15 @@ enum Source {
     Cap(&'static str),
     /// Daily bars kept in `index_bar`, and the value through the day in `index_tick`.
     Quoted,
+    /// As `Quoted`, read from Yahoo's chart API under this ticker.
+    Yahoo(&'static str),
+    /// As `Quoted`, read from OANDA's v20 API under this instrument, with the server's token.
+    Oanda(&'static str),
 }
 
 /// Capitalisations in billions of dollars, so a chart's scale reads `2,756.79`
 /// rather than thirteen digits; shares in percent.
-const SERIES: [Series; 10] = [
+const SERIES: [Series; 15] = [
     Series { symbol: "TOTAL", name: "Crypto total market cap, $B", quote: "USD", decimals: 2, source: Source::Cap("total / 1e9") },
     Series { symbol: "TOTAL2", name: "Crypto market cap less Bitcoin, $B", quote: "USD", decimals: 2, source: Source::Cap("(total - btc) / 1e9") },
     Series { symbol: "TOTAL3", name: "Crypto market cap less Bitcoin and Ether, $B", quote: "USD", decimals: 2, source: Source::Cap("(total - btc - eth) / 1e9") },
@@ -96,6 +104,11 @@ const SERIES: [Series; 10] = [
     Series { symbol: "ETH_D", name: "Ether dominance, %", quote: "%", decimals: 2, source: Source::Cap("eth / total * 100") },
     Series { symbol: "USDT_D", name: "Tether dominance, %", quote: "%", decimals: 2, source: Source::Cap("usdt / total * 100") },
     Series { symbol: "VIX", name: "Cboe Volatility Index, delayed", quote: "", decimals: 2, source: Source::Quoted },
+    Series { symbol: "XAUUSD", name: "Gold spot, OANDA", quote: "USD", decimals: 3, source: Source::Oanda("XAU_USD") },
+    Series { symbol: "USDIDR", name: "US dollar in Indonesian rupiah", quote: "IDR", decimals: 1, source: Source::Yahoo("IDR=X") },
+    Series { symbol: "COMPOSITE", name: "IDX Composite Index", quote: "", decimals: 2, source: Source::Yahoo("%5EJKSE") },
+    Series { symbol: "SPX", name: "S&P 500 Index", quote: "", decimals: 2, source: Source::Yahoo("%5EGSPC") },
+    Series { symbol: "CL1", name: "Light Crude Oil Futures, front month", quote: "USD", decimals: 2, source: Source::Yahoo("CL=F") },
 ];
 
 fn series(symbol: &str) -> Option<&'static Series> {
@@ -113,6 +126,8 @@ impl Series {
 pub struct Indices {
     pool: deadpool_postgres::Pool,
     http: reqwest::Client,
+    /// OANDA's v20 API and the token it is asked with; gold is not read or listed without one.
+    oanda: (String, String),
     /// The stablecoins' worth as last read, carried into each row until the next.
     stable: Mutex<Option<f64>>,
     caps: Mutex<Caps>,
@@ -131,11 +146,12 @@ struct Caps {
 }
 
 impl Indices {
-    pub fn start(pool: deadpool_postgres::Pool, doh: &Arc<Doh>) -> anyhow::Result<Arc<Self>> {
+    pub fn start(pool: deadpool_postgres::Pool, doh: &Arc<Doh>, oanda: (String, String)) -> anyhow::Result<Arc<Self>> {
         let http = reqwest::Client::builder().dns_resolver(doh.resolver()).user_agent(concat!("tradoor/", env!("CARGO_PKG_VERSION"))).timeout(Duration::from_secs(30)).build()?;
         let indices = Arc::new(Self {
             pool,
             http,
+            oanda,
             stable: Mutex::new(None),
             caps: Mutex::new(Caps::default()),
             generation: AtomicU64::new(0),
@@ -166,6 +182,11 @@ impl Indices {
             }
             if let Err(e) = self.read_vix_quote().await {
                 tracing::warn!(error = %e, "reading the VIX");
+            }
+            for (s, read) in SERIES.iter().zip(futures_util::future::join_all(SERIES.iter().map(|s| self.read_feed(s))).await) {
+                if let Err(e) = read {
+                    tracing::warn!(symbol = s.symbol, error = %e, "reading a quoted series");
+                }
             }
             self.generation.fetch_add(1, Ordering::Relaxed);
             tokio::time::sleep(READ_EVERY).await;
@@ -245,7 +266,7 @@ impl Indices {
             .iter()
             .filter_map(|s| match s.source {
                 Source::Cap(expr) => Some(format!("SELECT '{}' AS symbol, at, {expr} AS v FROM market_cap WHERE at >= $1 AND at < $2", s.symbol)),
-                Source::Quoted => None,
+                _ => None,
             })
             .collect::<Vec<_>>()
             .join(" UNION ALL ");
@@ -302,12 +323,78 @@ impl Indices {
         Ok(())
     }
 
+    /// A publisher's JSON, asked with the headers it wants. The address is
+    /// named in an error; a token goes in a header and never is.
+    async fn json(&self, url: &str, headers: &[(&str, &str)]) -> anyhow::Result<Value> {
+        let resp = headers.iter().fold(self.http.get(url), |req, (k, v)| req.header(*k, *v)).send().await?;
+        let status = resp.status();
+        let body = resp.text().await?;
+        if !status.is_success() {
+            bail!("{status} from {url}");
+        }
+        Ok(serde_json::from_str(&body)?)
+    }
+
+    /// A series read as daily candles from Yahoo or OANDA: every day the
+    /// first time, after that the last week, which a correction may touch —
+    /// the newest bar is the forming day's — and the latest price as a point.
+    async fn read_feed(&self, s: &'static Series) -> anyhow::Result<()> {
+        let (rest, token) = &self.oanda;
+        if !matches!(s.source, Source::Yahoo(_) | Source::Oanda(_)) || (matches!(s.source, Source::Oanda(_)) && token.is_empty()) {
+            return Ok(());
+        }
+        // Asked and given back: no connection is held while the publisher answers.
+        let latest: Option<i64> = self.pool.get().await?.query_one("SELECT max(open_time) FROM index_bar WHERE symbol = $1 AND final", &[&s.symbol]).await?.get(0);
+        let from = latest.map(|t| (t - 7 * DAY) / 1000);
+        let (bars, tick) = match s.source {
+            Source::Oanda(instrument) => {
+                // ponytail: OANDA gives 5000 candles a request, so gold's days begin some nineteen years back; page with `to=` for the rest.
+                let range = from.map_or_else(|| "count=5000".to_string(), |f| format!("from={f}"));
+                let v = self.json(&format!("{rest}/v3/instruments/{instrument}/candles?price=M&granularity=D&{range}"), &[("authorization", &format!("Bearer {token}")), ("accept-datetime-format", "UNIX")]).await?;
+                let bars = oanda_days(&v);
+                // OANDA dates no last trade: while the newest day is still forming, its price is this minute's.
+                let forming = v["candles"].as_array().and_then(|c| c.last()).is_some_and(|c| c["complete"] == false);
+                let tick = bars.last().filter(|_| forming).map(|b| (now_ms().div_euclid(MINUTE) * MINUTE, b.close));
+                (bars, tick)
+            }
+            Source::Yahoo(ticker) => {
+                // ponytail: from 1970, the S&P 500's earlier days left out; a negative `period1` asks for them.
+                let url = format!("{YAHOO}/{ticker}?interval=1d&period1={}&period2={}", from.unwrap_or(0), now_ms() / 1000 + 86_400);
+                let v = self.json(&url, &[("user-agent", "Mozilla/5.0")]).await?;
+                yahoo_days(&v["chart"]["result"][0])
+            }
+            _ => return Ok(()),
+        };
+        if bars.is_empty() {
+            bail!("no bars in the answer");
+        }
+        let col = |f: fn(&Bar) -> f64| bars.iter().map(f).collect::<Vec<f64>>();
+        let client = self.pool.get().await?;
+        client
+            .execute(
+                "INSERT INTO index_bar (symbol, open_time, open, high, low, close, final)
+                 SELECT $1::text, * FROM UNNEST($2::bigint[], $3::float8[], $4::float8[], $5::float8[], $6::float8[], $7::bool[])
+                 ON CONFLICT (symbol, open_time) DO UPDATE SET open = EXCLUDED.open, high = EXCLUDED.high, low = EXCLUDED.low, close = EXCLUDED.close, final = EXCLUDED.final",
+                &[&s.symbol, &bars.iter().map(|b| b.open_time).collect::<Vec<i64>>(), &col(|b| b.open), &col(|b| b.high), &col(|b| b.low), &col(|b| b.close), &(1..=bars.len()).map(|i| i < bars.len()).collect::<Vec<bool>>()],
+            )
+            .await?;
+        // A last trade unchanged since — a weekend's, a night's — is the same point again.
+        if let Some((at, price)) = tick {
+            client.execute("INSERT INTO index_tick (symbol, at, value) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", &[&s.symbol, &at, &price]).await?;
+        }
+        Ok(())
+    }
+
     /// The series as the symbol search lists them, each with its latest value
     /// and its change over a day.
     pub async fn products(&self) -> Vec<Product> {
         let Ok(client) = self.pool.get().await else { return Vec::new() };
         let mut out = Vec::new();
         for s in &SERIES {
+            // Gold is OANDA's to give: without the server's token there is none to offer.
+            if matches!(s.source, Source::Oanda(_)) && self.oanda.1.is_empty() {
+                continue;
+            }
             let quote = match s.source {
                 Source::Cap(expr) => {
                     let sql = format!(
@@ -315,7 +402,7 @@ impl Indices {
                     );
                     client.query_one(&sql, &[&(now_ms() - DAY)]).await.ok().map(|r| (r.get::<_, Option<f64>>(0), r.get::<_, Option<f64>>(1)))
                 }
-                Source::Quoted => client
+                _ => client
                     .query_one(
                         "SELECT (array_agg(close ORDER BY open_time DESC))[1], (array_agg(close ORDER BY open_time DESC))[2] FROM index_bar WHERE symbol = $1",
                         &[&s.symbol],
@@ -473,6 +560,46 @@ fn cboe_quote(data: &Value) -> Option<Bar> {
     })
 }
 
+/// Yahoo's chart answer as daily bars, each on its trading day as the exchange
+/// dates it, and the last trade as a point. A day is stamped at its session's
+/// opening or the exchange's midnight — by the clock then, where `gmtoffset`
+/// is today's, hence the hour's slack — or, the forming one, at its last
+/// trade, which today's offset dates exactly. One named twice keeps the later.
+fn yahoo_days(result: &Value) -> (Vec<Bar>, Option<(i64, f64)>) {
+    let meta = &result["meta"];
+    let offset = meta["gmtoffset"].as_i64().unwrap_or(0);
+    let traded = meta["regularMarketTime"].as_i64();
+    let quote = &result["indicators"]["quote"][0];
+    let times = result["timestamp"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let mut bars: Vec<Bar> = Vec::new();
+    for (i, t) in times.iter().enumerate() {
+        let at = |key: &str| quote[key][i].as_f64().filter(|v| *v > 0.0);
+        let (Some(t), Some(open), Some(high), Some(low), Some(close)) = (t.as_i64(), at("open"), at("high"), at("low"), at("close")) else { continue };
+        let slack = if Some(t) == traded { 0 } else { 3600 };
+        let bar = Bar { open_time: (t + offset + slack).div_euclid(86_400) * DAY, open, high, low, close };
+        match bars.last_mut() {
+            Some(last) if last.open_time == bar.open_time => *last = bar,
+            _ => bars.push(bar),
+        }
+    }
+    let price = meta["regularMarketPrice"].as_f64().filter(|p| *p > 0.0);
+    (bars, traded.map(|t| t * 1000).zip(price))
+}
+
+/// OANDA's daily candles — times as unix seconds, prices as text — each on
+/// the day most of it falls in: a day there opens at 5 p.m. in New York.
+fn oanda_days(v: &Value) -> Vec<Bar> {
+    let candles = v["candles"].as_array().map(Vec::as_slice).unwrap_or_default();
+    candles
+        .iter()
+        .filter_map(|c| {
+            let at = |key: &str| c["mid"][key].as_str()?.parse::<f64>().ok().filter(|v| *v > 0.0);
+            let opens = c["time"].as_str()?.split('.').next()?.parse::<i64>().ok()?;
+            Some(Bar { open_time: (opens + 12 * 3600).div_euclid(86_400) * DAY, open: at("o")?, high: at("h")?, low: at("l")?, close: at("c")? })
+        })
+        .collect()
+}
+
 /// A bar length: so many milliseconds, from an offset; or the calendar month.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Step {
@@ -571,8 +698,8 @@ impl Indices {
         let rows = match s.source {
             Source::Cap(_) if hourly => client.query(&rolled("index_hour"), &[&from, &to, &s.symbol]).await?,
             Source::Cap(expr) => client.query(&points("market_cap", expr, ""), &[&from, &to]).await?,
-            Source::Quoted if intraday => client.query(&points("index_tick", "value", "AND symbol = $3"), &[&from, &to, &s.symbol]).await?,
-            Source::Quoted => client.query(&rolled("index_bar"), &[&from, &to, &s.symbol]).await?,
+            _ if intraday => client.query(&points("index_tick", "value", "AND symbol = $3"), &[&from, &to, &s.symbol]).await?,
+            _ => client.query(&rolled("index_bar"), &[&from, &to, &s.symbol]).await?,
         };
         let mut bars: Vec<Value> = rows
             .iter()
@@ -670,6 +797,44 @@ mod tests {
         let early: Value = serde_json::from_str(r#"{"current_price": 18.5, "open": 0, "high": 0, "low": 0, "last_trade_time": "2026-10-19T03:20:00"}"#).unwrap();
         let bar = cboe_quote(&early).unwrap();
         assert_eq!((bar.open, bar.high, bar.low), (18.5, 18.5, 18.5), "before the open, the price is all of the bar");
+    }
+
+    #[test]
+    fn yahoo_s_days_are_the_exchange_s() {
+        // Jakarta, seven hours ahead: Monday 28 December 2026's session, a day with no trade, and Tuesday named twice — at its opening and at its last trade.
+        let result: Value = serde_json::from_str(
+            r#"{"meta": {"gmtoffset": 25200, "regularMarketPrice": 7120.5, "regularMarketTime": 1798534800},
+                "timestamp": [1798423200, 1798466400, 1798509600, 1798534800],
+                "indicators": {"quote": [{"open": [7000.0, null, 7100.0, 7100.0], "high": [7050.0, null, 7110.0, 7130.0], "low": [6990.0, null, 7090.0, 7090.0], "close": [7040.0, null, 7105.0, 7120.5]}]}}"#,
+        )
+        .unwrap();
+        let (bars, tick) = yahoo_days(&result);
+        let monday = days_from_civil(2026, 12, 28) * DAY;
+        assert_eq!(bars, vec![Bar { open_time: monday, open: 7000.0, high: 7050.0, low: 6990.0, close: 7040.0 }, Bar { open_time: monday + DAY, open: 7100.0, high: 7130.0, low: 7090.0, close: 7120.5 }]);
+        assert_eq!(tick, Some((1_798_534_800_000, 7120.5)));
+        // New York's midnight in July, read in December with December's offset, is still that day.
+        let summer: Value = serde_json::from_str(r#"{"meta": {"gmtoffset": -18000}, "timestamp": [1783310400], "indicators": {"quote": [{"open": [70.0], "high": [71.0], "low": [69.0], "close": [70.5]}]}}"#).unwrap();
+        assert_eq!(yahoo_days(&summer).0[0].open_time, days_from_civil(2026, 7, 6) * DAY);
+        // Crude at 23:30 in New York on Monday: the forming day, stamped with that trade, is still Monday's.
+        let late: Value = serde_json::from_str(
+            r#"{"meta": {"gmtoffset": -18000, "regularMarketPrice": 70.9, "regularMarketTime": 1798518600},
+                "timestamp": [1798434000, 1798518600], "indicators": {"quote": [{"open": [70.0, 70.0], "high": [71.0, 71.2], "low": [69.0, 69.0], "close": [70.5, 70.9]}]}}"#,
+        )
+        .unwrap();
+        assert_eq!(yahoo_days(&late).0, vec![Bar { open_time: monday, open: 70.0, high: 71.2, low: 69.0, close: 70.9 }]);
+        assert_eq!(yahoo_days(&Value::Null), (Vec::new(), None), "an answer with no chart is no bars");
+    }
+
+    #[test]
+    fn oanda_s_days_open_the_evening_before() {
+        // Sunday 27 December 2026, 22:00 UTC — 5 p.m. in New York — opens Monday's bar.
+        let v: Value = serde_json::from_str(
+            r#"{"instrument": "XAU_USD", "granularity": "D", "candles": [
+                {"complete": true, "volume": 9, "time": "1798408800.000000000", "mid": {"o": "4310.105", "h": "4333.500", "l": "4301.250", "c": "4325.775"}},
+                {"complete": false, "volume": 1, "time": "2026-12-28T22:00:00.000000000Z", "mid": {"o": "1", "h": "1", "l": "1", "c": "1"}}]}"#,
+        )
+        .unwrap();
+        assert_eq!(oanda_days(&v), vec![Bar { open_time: days_from_civil(2026, 12, 28) * DAY, open: 4310.105, high: 4333.5, low: 4301.25, close: 4325.775 }], "a time that is no unix second is no bar");
     }
 
     #[test]

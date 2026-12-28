@@ -251,8 +251,17 @@ The VIX comes from Cboe: its daily bars since 1990 from the CSV it publishes,
 read hourly, and its delayed quote every minute — the day's own bar until the
 history carries it (`index_bar`), and each new value as a point at the
 quote's New York time (`index_tick`), which its bars shorter than a day are
-drawn from, from when the recording began. A new browser's watchlist lists
-them under Macro, after the coins. A chart asks for an index's bars like any
+drawn from, from when the recording began. Five more are kept the same way,
+read every minute as their publisher's daily candles — the last week of them,
+the forming day with it, and the latest price as a point: XAUUSD, gold, from
+OANDA's v20 API with the server's token (`TRADOOR_OANDA_TOKEN`, asked of
+`TRADOOR_OANDA_REST`: the practice API unless a live account's is named), and
+not listed without one; and USDIDR, COMPOSITE (the IDX Composite), SPX (the
+S&P 500 itself) and CL1 (light crude oil's front-month future) from Yahoo's
+chart API, which asks for no key. Their days go back as far as the first read
+is given — OANDA's last 5000, Yahoo's since 1970 — each on the trading day its
+exchange dates it; bars shorter than a day begin with the recording. A new
+browser's watchlist lists the first ten under Macro, after the coins. A chart asks for an index's bars like any
 market's, of the server (`/api/index/candles`, never relayed), and its forming
 bar every fifteen seconds; a page's indices are polled together, each length's
 in one request (`Poller`, `/api/index/latest`).
@@ -265,15 +274,17 @@ answer is kept in memory until the next read moves anything: the many charts
 and watchlists asking for the same latest bars cost the database one query a
 minute between them. An `end` at or past the forming bar asks for the latest,
 so a chart's `end=now` shares that answer too. A symbol is `[A-Z0-9_]`, so BTC.D is `BTC_D`,
-shown and searched with its dot; TradingView's `CRYPTOCAP:` and `TVC:` prefixes
-are read past. Alerts on an index are watched by the page alone.
+shown and searched with its dot; TradingView's prefixes that name no exchange
+here (`CRYPTOCAP:`, `TVC:`, `OANDA:`, `FX_IDC:`, `IDX:`, `SP:`, `NYMEX:`) are
+read past, as is the `!` of `CL1!`. Alerts on an index are watched by the page alone.
 
 The S&P 500 and the Nasdaq-100 are trade.xyz's perpetuals on Hyperliquid
 (HIP-3) — `SP500USD`, `XYZ100USD`, beside its stocks, commodities and
 currencies — listed with Hyperliquid's coins and asked for by their own names
 (`xyz:SP500`) on the same API and streams. They trade around the clock, so a
 weekend's price is the market's guess at Monday's open. A search for SPX,
-NASDAQ or NDX finds them, after any market spelled so.
+NASDAQ or NDX finds them, after any market spelled so — `index:SPX`, the index
+itself, first.
 
 The trading journal (`journal`, `web/src/journal`) is the Journal button in
 the bottom bar (the phone's menu has it too): a view over the workspace, its
