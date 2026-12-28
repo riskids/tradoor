@@ -56,7 +56,7 @@ const GROUPS: { title: string; keys: [string, string][] }[] = [
       ['double-click a drawing', 'Its settings: style, text, coordinates, visibility'],
       ['shift', 'Keep a line level while drawing or dragging it'],
       ['Alt T / H / J / R', 'Trendline, horizontal level, ray, zone'],
-      ['Alt C / F / N / M', 'Parallel channel, fib, note, measure'],
+      ['Alt C / F / N / M', 'Parallel channel, fib, text, measure'],
       ['Alt L / S / B / P', 'Long, short, brush, path'],
       ['Alt G', 'Magnet on or off'],
       ['Alt K', 'Copy a 4K picture of the chart — shift saves the file'],

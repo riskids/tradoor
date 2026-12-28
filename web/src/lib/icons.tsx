@@ -21,6 +21,7 @@ const PATHS = {
   magnet: 'M5 20h4v-8a3 3 0 0 1 6 0v8h4v-8a7 7 0 0 0-14 0zM5 16h4M15 16h4',
   magnetStrong: 'M5 16h4v-6a3 3 0 0 1 6 0v6h4v-6a7 7 0 0 0-14 0zM5 13h4M15 13h4M7 18l1 2-2 1 1 2M17 18l-1 2 2 1-1 2',
   text: 'M5 8V5h14v3M12 5v14M9 19h6',
+  note: 'M5 4h14v11l-5 5H5zM19 15h-5v5M8 9h8M8 13h4',
   measure: 'M3 16.5L16.5 3 21 7.5 7.5 21zM5.25 14.25l1.2 1.2M7.5 12l2 2M9.75 9.75l1.2 1.2M12 7.5l2 2M14.25 5.25l1.2 1.2',
   long: `M7 5h14M4 15h17M7 19h14M11 8v4h3M3 5${O}M3 19${O}`,
   short: `M7 5h14M4 9h17M7 19h14M14 12h-3v2h3v2h-3M3 5${O}M3 19${O}`,

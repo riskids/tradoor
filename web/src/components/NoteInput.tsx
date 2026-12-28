@@ -1,10 +1,10 @@
 import { createSignal, onMount } from 'solid-js';
 
-/** The text of a note whose anchor is already placed. Cancelling drops it —
- *  a note nobody wrote is not a drawing. */
-export function NoteInput(props: { initial?: string; onSave(label: string): void; onClose(): void }) {
+/** The text of a text or a note whose anchor is already placed. Cancelling
+ *  drops it — one nobody wrote is not a drawing. */
+export function NoteInput(props: { title?: string; initial?: string; onSave(label: string): void; onClose(): void }) {
   const [text, setText] = createSignal(props.initial ?? '');
-  let input!: HTMLInputElement;
+  let input!: HTMLTextAreaElement;
   onMount(() => {
     input.focus();
     input.setSelectionRange(input.value.length, input.value.length);
@@ -25,16 +25,22 @@ export function NoteInput(props: { initial?: string; onSave(label: string): void
         }}
       >
         <header>
-          <span class="title caps">Note</span>
+          <span class="title caps">{props.title ?? 'Note'}</span>
         </header>
-        <input
+        <textarea
           ref={input}
-          class="q"
-          style={{ padding: '8px' }}
+          class="dtext"
+          rows={3}
           maxLength={500}
+          aria-label={props.title ?? 'Note'}
           value={text()}
           onInput={(e) => setText(e.currentTarget.value)}
           onKeyDown={(e) => {
+            // Enter saves, as it did; Shift+Enter starts a line, as on TradingView.
+            if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+              e.preventDefault();
+              save();
+            }
             if (e.key !== 'Escape') return;
             e.preventDefault();
             e.stopPropagation();
@@ -43,7 +49,7 @@ export function NoteInput(props: { initial?: string; onSave(label: string): void
           placeholder="what this bar is about…"
         />
         <footer>
-          <span>↵ save · esc cancel</span>
+          <span>↵ save · shift ↵ new line · esc cancel</span>
           <button class="btn" type="submit" disabled={text().trim() === ''}>
             Save
           </button>

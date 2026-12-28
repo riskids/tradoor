@@ -71,8 +71,8 @@ export function parseLevels(raw: unknown, kind: string): Level[] {
 
 export function saveDefaultStyle(kind: string, style: Style): void {
   const all = templates();
-  // A position's legs are prices of its own, no other position's.
-  const { legs: _legs, ...kept } = style;
+  // A position's legs are prices of its own, no other position's; a pin is the note tool's, not every text's.
+  const { legs: _legs, pin: _pin, ...kept } = style;
   all[kind] = kept;
   writePref(TEMPLATE_KEY, JSON.stringify(all));
 }
