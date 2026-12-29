@@ -57,7 +57,8 @@ const TOOLS: { kind: string; icon: IconName; title: string }[] = [
   { kind: 'rect', icon: 'rect', title: 'Zone — click opposite corners' },
   { kind: 'channel', icon: 'channel', title: 'Parallel channel — click the two ends of one line, then where the parallel line runs' },
   { kind: 'fib', icon: 'fib', title: 'Fib retracement — click the 100% end first, then the 0% end' },
-  { kind: 'text', icon: 'text', title: 'Note — click where it goes, then type it' },
+  { kind: 'text', icon: 'text', title: 'Text — click where it goes, then type it' },
+  { kind: 'note', icon: 'note', title: 'Note — a pin on a bar; its text shows under the pointer' },
   { kind: 'measure', icon: 'measure', title: 'Measure — click from and to; reports the move, percent and bars' },
   { kind: 'long', icon: 'long', title: 'Long position — click the entry; drag its handles to set stop, target and width' },
   { kind: 'short', icon: 'short', title: 'Short position — click the entry; drag its handles to set stop, target and width' },
@@ -76,7 +77,7 @@ const GROUPS: { id: string; kinds: string[] }[] = [
   { id: 'fib', kinds: ['fib'] },
   { id: 'measure', kinds: ['long', 'short', 'measure', 'vrvp'] },
   { id: 'shapes', kinds: ['rect', 'brush', 'path'] },
-  { id: 'notes', kinds: ['text'] },
+  { id: 'notes', kinds: ['text', 'note'] },
 ];
 
 const RECENT_KEY = 'tradoor.rail.recent';
@@ -132,7 +133,8 @@ const TOOL_STEPS: Record<string, string> = {
   angle: 'Trend angle: click the first point, then the second · right-click or esc cancels',
   rect: 'Zone: click one corner, then the opposite corner · right-click or esc cancels',
   fib: 'Fib: click the 100% end — where the move started — then the 0% end · right-click or esc cancels',
-  text: 'Note: click where the note goes',
+  text: 'Text: click where the text goes',
+  note: 'Note: click the bar the note is about',
   measure: 'Measure: click from, then to · right-click or esc cancels',
   channel: 'Channel: click both ends of the first line, then where the parallel line runs · shift keeps it level · right-click or esc cancels',
   long: 'Long: click where the entry goes',
@@ -888,9 +890,10 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     switch (e.type) {
       case 'drawingCreated': {
         const points = e.points;
-        if (e.kind === 'text') setOverlay({ kind: 'note', save: (label) => void createDrawing('text', points, label) });
-        // A preset (a ray, an extended line) is saved as its kind with the preset's look.
-        else void createDrawing(e.kind, points, undefined, engineKind(tool()) === e.kind ? tool() : e.kind);
+        // A preset (a ray, an extended line, a note) is saved as its kind with the preset's look.
+        const look = engineKind(tool()) === e.kind ? tool() : e.kind;
+        if (e.kind === 'text') setOverlay({ kind: 'note', title: look === 'note' ? 'Note' : 'Text', save: (label) => void createDrawing('text', points, label, look) });
+        else void createDrawing(e.kind, points, undefined, look);
         break;
       }
       case 'selection':

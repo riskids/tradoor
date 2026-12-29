@@ -16,6 +16,8 @@ export const PRESETS: Record<string, { kind: string; style: Style }> = {
   extended: { kind: 'trendline', style: { extendLeft: true, extendRight: true } },
   infoline: { kind: 'trendline', style: { stats: true, priceLabels: true } },
   angle: { kind: 'trendline', style: { angle: true } },
+  // TradingView's note: a pin on its bar, the text up under the pointer or once selected.
+  note: { kind: 'text', style: { pin: true } },
 };
 
 /** The kind the engine draws for a tool. */

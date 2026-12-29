@@ -15,7 +15,7 @@ export function DrawingToolbar(props: { drawing: Drawing; onRestyle(patch: Style
   };
   return (
     <div class="dtoolbar" onPointerDown={(e) => e.stopPropagation()} onDblClick={(e) => e.stopPropagation()} onContextMenu={(e) => e.stopPropagation()}>
-      <span class="name">{KIND_NAMES[d().kind] ?? d().kind}</span>
+      <span class="name">{d().style.pin ? 'Note' : (KIND_NAMES[d().kind] ?? d().kind)}</span>
       <Show when={!['long', 'short', 'text', 'measure'].includes(d().kind)}>
         <ColorField value={String(d().style.color ?? defaultStyle(d().kind).color ?? '#2962ff')} onChange={(v) => restyle({ color: v })} title="Line colour" />
         <select class="dinput narrow" data-tip="Thickness" value={String(d().style.width ?? defaultStyle(d().kind).width ?? 1.5)} onChange={(e) => restyle({ width: Number(e.currentTarget.value) })}>

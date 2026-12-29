@@ -2339,7 +2339,7 @@ impl Chart {
             }
             _ => None,
         };
-        Some(Placed { shape, points, selected: !draft && shape.id.is_some() && shape.id == self.selected, draft, hovered: false, bars, scale: pane.scale, precision: self.precision(), last, profile })
+        Some(Placed { shape, points, selected: !draft && shape.id.is_some() && shape.id == self.selected, draft, hovered: false, bars, scale: pane.scale, precision: self.precision(), last, profile, glyph: self.char_width / self.theme.font_px })
     }
 
     // ------------------------------------------------------------------ legend
@@ -2613,7 +2613,7 @@ impl Chart {
             if placed.shape.style.locked {
                 continue;
             }
-            let distance = drawings::distance(&placed, (x, y), plot);
+            let distance = drawings::distance(&placed, (x, y), plot, &self.theme);
             // `<=`: later drawings are painted on top, so the visible one wins a tie.
             if distance <= best_distance {
                 best_distance = distance;
@@ -4792,5 +4792,33 @@ mod tests {
         c.set_tool(Some(DrawingKind::Horizontal));
         c.pointer_down(300.0, top, 0);
         assert!(!matches!(c.drag, Drag::Table { .. }));
+    }
+
+    #[test]
+    fn a_text_is_picked_anywhere_on_its_lines_and_a_note_by_its_pin() {
+        let mut c = chart();
+        let mut text = DrawingShape::new(Some(1), DrawingKind::Text, vec![Anchor { time: c.times[400], price: c.panes[0].scale.price(180.0) }]);
+        text.label = Some("first\nsecond line".into());
+        c.set_drawings(vec![text.clone()]);
+        let (x, y) = c.place(&c.drawings[0], false).unwrap().points[0];
+        let written = |c: &mut Chart| c.render(1_800_000_000_000).texts.iter().any(|t| t.text == "second line");
+        assert!(written(&mut c), "a text is always up");
+        // On its first line, well clear of the anchor.
+        click(&mut c, x + 40.0, y - 25.0);
+        assert_eq!(c.take_events(), vec![Event::SelectionChanged(Some(1))]);
+        assert!(c.key("Escape"));
+        c.take_events();
+
+        text.style.pin = true;
+        c.set_drawings(vec![text]);
+        assert!(!written(&mut c), "a note keeps its text until the pointer is on its pin");
+        click(&mut c, x + 40.0, y - 25.0);
+        assert_eq!(c.take_events(), vec![], "nothing of it is out there");
+        c.pointer_move(x, y - 12.0);
+        assert!(written(&mut c), "on the pin, the text is up");
+        click(&mut c, x, y - 12.0);
+        assert_eq!(c.take_events(), vec![Event::SelectionChanged(Some(1))]);
+        c.pointer_leave();
+        assert!(written(&mut c), "and stays up while the note is selected");
     }
 }

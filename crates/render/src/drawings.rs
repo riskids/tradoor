@@ -86,6 +86,9 @@ pub const FIB_LEVELS: [f64; 7] = [0.0, 0.236, 0.382, 0.5, 0.618, 0.786, 1.0];
 pub const MAX_POINTS: usize = 2000;
 /// A circle's radius on screen, whatever the zoom: it marks a bar, not a range.
 const CIRCLE_PX: f32 = 11.0;
+/// A note's pin: the radius of its head, and how far over the anchor the head sits.
+const PIN_R: f32 = 7.0;
+const PIN_RISE: f32 = 14.0;
 /// The narrowest a position box is drawn, so a fresh one is never a sliver.
 const MIN_POSITION_WIDTH: f32 = 40.0;
 /// How far a filled zone's inside counts as from the pointer: under the pick
@@ -187,6 +190,9 @@ pub struct DrawingStyle {
     pub always_stats: bool,
     /// Shown but not picked up: the pointer passes through it.
     pub locked: bool,
+    /// A text drawn as TradingView's note: a pin on its bar, the text up only
+    /// under the pointer or while it is selected.
+    pub pin: bool,
 }
 
 impl DrawingStyle {
@@ -250,6 +256,7 @@ impl DrawingStyle {
             "compact" => self.compact = flag(),
             "alwaysStats" => self.always_stats = flag(),
             "locked" => self.locked = flag(),
+            "pin" => self.pin = flag(),
             _ => {}
         }
     }
@@ -398,6 +405,8 @@ pub struct Placed<'a> {
     pub last: Option<f64>,
     /// A volume profile's rows, from the bars its anchors span.
     pub profile: Option<Profile>,
+    /// A character's width for each pixel of font size: the labels are monospace.
+    pub glyph: f32,
 }
 
 impl Placed<'_> {
@@ -428,6 +437,18 @@ impl Placed<'_> {
         let right = a.0.max(b.0).max(c.0).max(left + MIN_POSITION_WIDTH);
         Some((left, right, a.1, b.1, c.1))
     }
+}
+
+/// A text's box on screen — left, top, right, bottom — its lines stacked up
+/// from the anchor, or over a note's pin.
+/// ponytail: every character as wide as the label font's own; a wide glyph
+/// (CJK, an emoji) runs past its box. Measured in the text layer if that grates.
+fn text_box(d: &Placed<'_>, a: (f32, f32), size: f32) -> (f32, f32, f32, f32) {
+    let text = d.shape.label.as_deref().unwrap_or_default();
+    let wide = text.lines().map(|l| l.chars().count()).max().unwrap_or(0) as f32 * d.glyph * size;
+    let high = text.lines().count() as f32 * (size + 4.0);
+    let (x, y) = if d.shape.style.pin { (a.0 - wide / 2.0 - 6.0, a.1 - PIN_RISE - PIN_R - 7.0) } else { a };
+    (x + 3.0, y - high, x + 9.0 + wide, y)
 }
 
 /// Where the grab handles sit. For most kinds these are the anchors; a position
@@ -589,15 +610,25 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
             }
         }
         (DrawingKind::Text, _, _) => {
-            if d.selected || d.draft {
+            let size = style.text_size.unwrap_or(theme.font_px + 1.0);
+            let ink = style.text_color.unwrap_or(color);
+            let (l, t, r, btm) = text_box(d, a, size);
+            if style.pin {
+                // TradingView's note: a pin on the bar, and its text in a box over it.
+                let head = a.1 - PIN_RISE;
+                frame.triangle((a.0 - PIN_R + 1.0, head + 3.0), (a.0 + PIN_R - 1.0, head + 3.0), a, ink);
+                frame.circle(a.0, head, PIN_R, ink);
+                frame.circle(a.0, head, 2.5, theme.background);
+                if !(d.selected || d.hovered) {
+                    return;
+                }
+                frame.rect(l - 4.0, t - 4.0, r - l + 8.0, btm - t + 8.0, ink);
+                frame.rect(l - 3.0, t - 3.0, r - l + 6.0, btm - t + 6.0, style.text_bg.unwrap_or(theme.background));
+            } else if d.selected {
                 frame.vline(a.0, a.1 - 4.0, a.1 + 4.0, width, color);
             }
-            let text = d.shape.label.clone().unwrap_or_default();
-            let size = style.text_size.unwrap_or(theme.font_px + 1.0);
-            let lines: Vec<&str> = text.lines().collect();
-            for (i, line) in lines.iter().enumerate() {
-                let y = a.1 - 2.0 - (lines.len() - 1 - i) as f32 * (size + 4.0);
-                frame.text(a.0 + 6.0, y, *line, style.text_color.unwrap_or(color), Align::Left, Baseline::Bottom, size, style.text_bg, Some(plot));
+            for (i, line) in d.shape.label.as_deref().unwrap_or_default().lines().enumerate() {
+                frame.text(l + 3.0, t + (i + 1) as f32 * (size + 4.0) - 2.0, line, ink, Align::Left, Baseline::Bottom, size, style.text_bg.filter(|_| !style.pin), Some(plot));
             }
         }
         (DrawingKind::Rect, Some(b), _) => {
@@ -912,7 +943,7 @@ fn run_to(entry: f64, end: f64, qty: f64, legs: &[(u8, f64, f64)], dir: f64) -> 
 
 /// How far the pointer is from a drawing, in pixels — zero inside a filled
 /// shape that is picked by its body.
-pub fn distance(d: &Placed<'_>, cursor: (f32, f32), plot: Rect) -> f32 {
+pub fn distance(d: &Placed<'_>, cursor: (f32, f32), plot: Rect, theme: &Theme) -> f32 {
     let style = &d.shape.style;
     let kind = d.shape.kind;
     let (ext_left, ext_right) = style.extends(kind);
@@ -977,6 +1008,12 @@ pub fn distance(d: &Placed<'_>, cursor: (f32, f32), plot: Rect) -> f32 {
             _ => f32::INFINITY,
         },
         DrawingKind::Circle => ((cursor.0 - d.points[0].0).hypot(cursor.1 - d.points[0].1) - CIRCLE_PX).max(0.0),
+        // A note is caught by its pin's head, a text anywhere on its lines.
+        DrawingKind::Text if style.pin && !d.points.is_empty() => ((cursor.0 - d.points[0].0).hypot(cursor.1 - d.points[0].1 + PIN_RISE) - PIN_R).max(0.0),
+        DrawingKind::Text if !d.points.is_empty() => {
+            let (l, t, r, b) = text_box(d, d.points[0], style.text_size.unwrap_or(theme.font_px + 1.0));
+            (l - cursor.0).max(cursor.0 - r).max(0.0).hypot((t - cursor.1).max(cursor.1 - b).max(0.0))
+        }
         // A zone is caught by its outline, and by its inside while it is filled.
         DrawingKind::Rect if d.points.len() >= 2 => {
             let (a, b) = (d.points[0], d.points[1]);

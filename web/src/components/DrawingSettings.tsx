@@ -55,7 +55,8 @@ export function DrawingSettings(props: {
   const patch = (): DrawingPatch => ({ style: style(), label: label(), points: points() });
   const preview = () => props.onPreview(patch());
   const setStyle = (next: Style) => {
-    setStyleState(next);
+    // A note stays a note whatever default is applied over it.
+    setStyleState(original.style.pin ? { ...next, pin: true } : next);
     preview();
   };
   const set = (key: string, value: string | number | boolean) => setStyle({ ...style(), [key]: value });
@@ -141,7 +142,7 @@ export function DrawingSettings(props: {
       onWheel={(e) => e.stopPropagation()}
     >
       <header onPointerDown={startDrag}>
-        <span class="title">{KIND_NAMES[kind] ?? kind}</span>
+        <span class="title">{original.style.pin ? 'Note' : (KIND_NAMES[kind] ?? kind)}</span>
         <span class="spacer" />
         <button class="x" data-tip="Cancel (esc)" onClick={cancel}>
           ✕

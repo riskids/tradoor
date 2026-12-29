@@ -415,7 +415,7 @@ function Overlays() {
           case 'referrals':
             return <ReferralDialog onClose={closeOverlay} />;
           case 'note':
-            return <NoteInput initial={o.initial} onClose={closeOverlay} onSave={o.save} />;
+            return <NoteInput title={o.title} initial={o.initial} onClose={closeOverlay} onSave={o.save} />;
         }
       }}
     </Show>

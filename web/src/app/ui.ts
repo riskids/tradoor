@@ -18,7 +18,7 @@ export type Overlay =
   | { kind: 'layouts' }
   /** Ask for a layout's name: a new one, a copy of this one, or this one's own. */
   | { kind: 'layoutName'; mode: LayoutNameMode }
-  | { kind: 'note'; initial?: string; save(label: string): void };
+  | { kind: 'note'; title?: string; initial?: string; save(label: string): void };
 
 export const [overlay, setOverlay] = createSignal<Overlay | null>(null);
 export const closeOverlay = (): void => void setOverlay(null);
