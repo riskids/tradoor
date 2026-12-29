@@ -563,6 +563,10 @@ table.venues tr.off td { color: var(--dim); }
 .dctl { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; flex-wrap: wrap; }
 .dbell { display: flex; align-items: center; justify-content: center; flex: none; width: 26px; height: 26px; color: var(--dim); }
 .dbell.on { color: var(--warn); }
+.dalert { display: flex; flex-direction: column; gap: 6px; margin-left: 6px; padding-left: 21px; border-left: 1px solid var(--border); }
+.dalert .dinput { flex: 1; width: auto; }
+.dalert .dbtn { flex: none; height: 26px; }
+.dalert .dcheck input { margin: 0; accent-color: var(--primary); }
 .dcheck { display: flex; align-items: center; gap: 8px; min-height: 24px; color: var(--text); cursor: pointer; }
 .dsection { margin-top: 4px; color: var(--dim); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; }
 .dnote { margin: 0; color: var(--dim); font-size: 11px; }

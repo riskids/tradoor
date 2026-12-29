@@ -68,7 +68,8 @@ export function playSound(id?: string | null, secs = 0): void {
     const out = c.createGain();
     // Notes that sound together add up: the compressor keeps the sum from clipping.
     out.connect(c.createDynamicsCompressor()).connect(c.destination);
-    for (let r = 0; r < repeats(secs, sound.period); r++) {
+    // A minute at the most, whatever a stored layout asks for: every second of it is notes queued.
+    for (let r = 0; r < repeats(Math.min(+secs || 0, 60), sound.period); r++) {
       for (const [at, hz, len, wave] of sound.notes) {
         const start = c.currentTime + r * sound.period + at;
         const osc = c.createOscillator();
