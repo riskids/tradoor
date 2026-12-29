@@ -92,3 +92,14 @@ Deno.test("indices and index perpetuals are found under TradingView's names", ()
   assertEquals(spx.slice(0, 2), ['binance-perp:SPXUSDT', 'hyperliquid-perp:SP500USD'], 'the coin spelled so first, then the index');
   assertEquals(rank(list, '', 'all', 'index', 'popular', popularity(list)).length, 2, 'the Index exchange lists them all');
 });
+
+Deno.test("gold, the rupiah, Jakarta's composite, the S&P 500 and crude are found as TradingView names them", () => {
+  const index = (symbol: string, quote: string): Product => ({ ...market('index', symbol, symbol, quote, null), kind: 'index' });
+  const list: Product[] = [market('binance-perp', 'SPXUSDT', 'SPX', 'USDT', 80), market('binance-perp', 'CLOUDUSDT', 'CLOUD', 'USDT', 90), index('XAUUSD', 'USD'), index('USDIDR', 'IDR'), index('COMPOSITE', ''), index('SPX', ''), index('CL1', 'USD')];
+  const first = (q: string) => rank(list, q, 'all', null, 'popular', popularity(list), ['index'])[0]?.market;
+  for (const q of ['XAUUSD', 'OANDA:XAUUSD', 'gold']) assertEquals(first(q), 'index:XAUUSD', q);
+  for (const q of ['USDIDR', 'FX_IDC:USDIDR', 'usd/idr']) assertEquals(first(q), 'index:USDIDR', q);
+  for (const q of ['IDX:COMPOSITE', 'idx composite', 'IDX', 'IHSG', 'JKSE']) assertEquals(first(q), 'index:COMPOSITE', q);
+  for (const q of ['SPX', 'SP:SPX']) assertEquals(first(q), 'index:SPX', q);
+  for (const q of ['NYMEX:CL1!', 'CL1', 'crude', 'WTI']) assertEquals(first(q), 'index:CL1', q);
+});

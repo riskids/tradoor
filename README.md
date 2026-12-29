@@ -430,7 +430,12 @@ dollars, a minute at a time from when the server first ran. The VIX is
 Cboe's, delayed: daily since 1990, and by the minute from when the server first
 ran. The S&P 500 and the Nasdaq-100 are trade.xyz's perpetuals on
 Hyperliquid, `SP500USD` and `XYZ100USD` (or search SPX, NASDAQ), live like any
-other market.
+other market. XAUUSD (gold, OANDA's — listed once the server has
+`TRADOOR_OANDA_TOKEN`), USDIDR, COMPOSITE (the IDX Composite), SPX (the S&P 500
+itself) and CL1 (light crude oil's front-month future; the last four are
+Yahoo's, delayed) are under Index too, as TradingView names them: daily bars
+from their publishers' history, and by the minute from when the server first
+ran.
 
 </details>
 
