@@ -7,7 +7,7 @@ import { batch, createEffect, createMemo, createSignal, For, type JSX, lazy, on,
 import { chartControllers, covered, magnet, magnetMode, mobile, setMagnet, setMagnetHeld, setMobileMenu, setOverlay, setShownPattern, shownPattern, toggleMagnet, TOOL_KEYS, type ShownPattern } from '../app/ui';
 import { call, debugClient, heardAt, holdChart, lastPrice, releaseChart, send } from '../engine/client';
 import type { ChartEvent, ChartStatus, DrawingPoint, Legend, LiveStatus, MagnetMode, PointerKind, StudyMeta, TpoHover } from '../engine/protocol';
-import { api, catalog, errorText, type AlertStyle, type ChartKind, type Drawing, type Product } from '../lib/api';
+import { api, catalog, errorText, type AlertNotify, type AlertStyle, type ChartKind, type Drawing, type Product } from '../lib/api';
 import type { DrawingPatch } from '../components/DrawingSettings';
 import { defaultStyle, engineKind, visibleOn, type Style } from '../lib/drawing-style';
 import { before, DrawingHistory, type DrawingChange, type DrawingRef, type Step } from '../lib/drawing-history';
@@ -28,7 +28,7 @@ import { serializeTpo, tpoValue, withTpoValue } from '../lib/tpo-settings';
 import { isRatio, symbolOf, venueLabel } from '../lib/markets';
 import { alertState, createAlert, deleteAlert, digitsFor, editAlert, styleAlert, tell, titleOf } from '../lib/alerts';
 import { toast } from '../lib/toasts';
-import { CHART_EXTRAS, CHART_THEME, FONT_PX } from '../lib/theme';
+import { CHART_EXTRAS, CHART_THEME, FONT_PX, WATERMARK_ON } from '../lib/theme';
 import { TIMEFRAMES, tfLabel, tfLonger, tfMs, tfName } from '../lib/timeframes';
 import { remapStudyStyles, serializeStudyStyles, TPO_SPLITS, tpoFits, type ChartPanelState } from '../workspace/model';
 import { canSplit, mergeLeft, mergeRight, splitProfile, toggleExpanded } from '../lib/tpo-edits';
@@ -612,6 +612,8 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     );
   });
   for (const t of [...CHART_THEME, ...CHART_EXTRAS, FONT_PX]) createEffect(() => send({ t: 'theme', id: sid, key: t.name, value: props.panel.theme[t.name] ?? t.value }));
+  // The watermark's words, as TradingView writes them: ticker and timeframe, and under them what the market is on. Empty: none.
+  createEffect(() => send({ t: 'theme', id: sid, key: 'watermarkText', value: props.panel.theme[WATERMARK_ON] ? `${symbolOf(market())}, ${tfLabel(timeframe())}\n${venueLabel(market())}` : '' }));
   createEffect(() => send({ t: 'studies', id: sid, value: props.panel.studies }));
   createEffect(() => send({ t: 'hidden', id: sid, value: props.panel.hidden }));
   createEffect(() => send({ t: 'log', id: sid, value: props.panel.log }));
@@ -923,9 +925,19 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         editAlert(e.id, { price: e.price, atPrice: price()?.price }).catch((err) => toast({ tone: 'warn', title: 'Alert not moved', body: errorText(err) }));
         break;
       case 'studyAlert': {
-        const line = studies()[e.study]?.lines[e.line];
+        const s = studies()[e.study];
+        const line = s?.lines[e.line];
+        if (!s || !line) break;
+        // Told as a price alert is: with the message, sound and notices its bell was given, as
+        // lib/study-alerts stores them. `1`, and anything unreadable, is the defaults.
+        let how: AlertNotify & { message?: unknown } = {};
+        try {
+          how = Object(JSON.parse(props.panel.studyStyles[`${s.id}/${line.id.split(':').pop()}.alert`]!));
+        } catch {
+          // The defaults.
+        }
         // ponytail: two charts of one market and timeframe each tell the bar; key a Set by this tag if that grates.
-        if (line) tell(market(), `${symbolOf(market())} ${tfLabel(timeframe())}`, `Bar closed at volume ${line.label}`, line.label.includes('▲'), line.id + e.time);
+        tell(market(), `${symbolOf(market())} ${tfLabel(timeframe())}`, `${how.message ? `${how.message} · ` : ''}Bar closed at volume ${line.label}`, line.label.includes('▲'), line.id + e.time, how);
         break;
       }
       case 'needHistory':

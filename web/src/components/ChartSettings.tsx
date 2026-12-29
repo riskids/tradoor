@@ -3,8 +3,8 @@
  * out: a tab down the left for each group, the swatches for it on the right.
  * Every change applies at once; Defaults puts the open tab back to its own.
  */
-import { createSignal, For, Show } from 'solid-js';
-import { CHART_THEME, FONT_PX } from '../lib/theme';
+import { createSignal, For, type JSX, Show } from 'solid-js';
+import { CHART_THEME, FONT_PX, WATERMARK_ON } from '../lib/theme';
 import { setPanelTheme } from '../workspace/store';
 import type { ChartPanelState } from '../workspace/model';
 import { ColorPicker } from './ColorPicker';
@@ -36,7 +36,7 @@ function ThemeSwatch(props: { panel: ChartPanelState; name: string; label: strin
 }
 
 /** One row: a label, then one or two colour pickers beside it. */
-function Pair(props: { panel: ChartPanelState; label: string; names: string[] }) {
+function Pair(props: { panel: ChartPanelState; label: JSX.Element; names: string[] }) {
   return (
     <div class="set-row">
       <span class="label">{props.label}</span>
@@ -53,6 +53,7 @@ export function ChartSettings(props: { panel: ChartPanelState; onClose(): void }
   const resetTab = () => {
     const names = CHART_THEME.filter((t) => t.group === tab()).map((t) => t.name);
     if (tab() === 'scales') names.push(FONT_PX.name);
+    if (tab() === 'canvas') names.push(WATERMARK_ON);
     for (const name of names) setPanelTheme(props.panel.id, name, null);
   };
 
@@ -96,7 +97,18 @@ export function ChartSettings(props: { panel: ChartPanelState; onClose(): void }
               <Pair panel={props.panel} label="Volume" names={['volumeBull', 'volumeBear']} />
             </Show>
             <Show when={tab() === 'canvas'}>
-              <For each={CHART_THEME.filter((t) => t.group === 'canvas')}>{(t) => <Pair panel={props.panel} label={t.label} names={[t.name]} />}</For>
+              <For each={CHART_THEME.filter((t) => t.group === 'canvas' && t.name !== 'watermark')}>{(t) => <Pair panel={props.panel} label={t.label} names={[t.name]} />}</For>
+              {/* As TradingView has it: a tick to show it, then its colour. */}
+              <Pair
+                panel={props.panel}
+                names={['watermark']}
+                label={
+                  <label class="dcheck">
+                    <input type="checkbox" checked={props.panel.theme[WATERMARK_ON] === '1'} onChange={(e) => setPanelTheme(props.panel.id, WATERMARK_ON, e.currentTarget.checked ? '1' : null)} />
+                    Watermark
+                  </label>
+                }
+              />
             </Show>
             <Show when={tab() === 'scales'}>
               <For each={CHART_THEME.filter((t) => t.group === 'scales')}>{(t) => <Pair panel={props.panel} label={t.label} names={[t.name]} />}</For>

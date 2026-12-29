@@ -36,6 +36,7 @@ export const CHART_THEME: readonly ChartThemeKey[] = [
   { name: 'tpoOutside', label: 'TPO outside value', value: '#858c86', group: 'studies' },
   { name: 'tpoPoc', label: 'TPO point of control', value: '#e6f5d3', group: 'studies' },
   { name: 'crosshair', label: 'Crosshair', value: '#9598a1', group: 'canvas' },
+  { name: 'watermark', label: 'Colour', value: '#50535e40', group: 'canvas' },
   { name: 'labelBackground', label: 'Axis labels', value: '#ffffff', group: 'scales' },
   { name: 'labelText', label: 'Axis label text', value: '#131722', group: 'scales' },
   { name: 'drawing', label: 'Drawings', value: '#2962ff', group: 'drawings' },
@@ -49,6 +50,9 @@ export const CHART_THEME: readonly ChartThemeKey[] = [
 ];
 
 export const FONT_PX = { name: 'fontPx', value: '11' };
+
+/** `1` in a chart's theme while its watermark is shown: the ticker and timeframe, large across the canvas. */
+export const WATERMARK_ON = 'watermarkOn';
 
 /** Engine keys no dialog edits; only a preset sets them. */
 export const CHART_EXTRAS: readonly Omit<ThemeKey, 'label'>[] = [

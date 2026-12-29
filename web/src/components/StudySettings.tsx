@@ -4,11 +4,13 @@
  * study's parameters are its identity, so Ok swaps it for one with the new
  * ones when they changed; a line's style is kept live as it is set.
  */
-import { createResource, createSignal, For, onMount, Show } from 'solid-js';
+import { createMemo, createResource, createSignal, For, onMount, Show } from 'solid-js';
 import { studyCatalog } from '../engine/client';
 import type { StudyDefinition, StudyMeta } from '../engine/protocol';
+import { DURATIONS, playSound, SOUNDS } from '../lib/alert-sounds';
 import { errorText } from '../lib/api';
 import { Icon } from '../lib/icons';
+import { MAX_MESSAGE, studyAlertKey, studyAlertOf, studyAlertValue, type StudyAlert } from '../lib/study-alerts';
 import { ColorPicker } from './ColorPicker';
 
 const WIDTHS = [1, 2, 3, 4];
@@ -69,11 +71,11 @@ export function StudySettings(props: {
     props.onPreview(next);
   };
 
-  /** A line's alert has its own key — `"{studyId}/{lineKey}.alert"`, `1` while on, absent while off. */
-  const setAlert = (lineId: string, on: boolean) => {
-    const key = `${props.study.id}/${lineId.split(':').pop()}.alert`;
+  /** A line's alert has its own key, absent while off; see lib/study-alerts. */
+  const setAlert = (lineId: string, alert: StudyAlert | null) => {
+    const key = studyAlertKey(props.study.id, lineId);
     const next = { ...styles() };
-    if (on) next[key] = '1';
+    if (alert) next[key] = studyAlertValue(alert);
     else delete next[key];
     setStyles(next);
     props.onPreview(next);
@@ -150,7 +152,9 @@ export function StudySettings(props: {
               const key = `${props.study.id}/${lineKey}`;
               const s = () => styleOf(styles(), key);
               const f = () => fillOf(styles(), key);
-              const armed = () => styles()[`${key}.alert`] === '1';
+              const alert = createMemo(() => studyAlertOf(styles()[`${key}.alert`]));
+              const armed = () => !!alert();
+              const patch = (p: StudyAlert) => setAlert(line.id, { ...alert(), ...p });
               return (
                 <>
                   <div class="drow">
@@ -162,12 +166,70 @@ export function StudySettings(props: {
                         <For each={WIDTHS}>{(w) => <option value={w}>{w}px</option>}</For>
                       </select>
                       <Show when={kind() === 'volcandle'}>
-                        <button type="button" class="dbell" classList={{ on: armed() }} aria-pressed={armed()} data-tip={`Alert when a bar closes at ${line.label}`} onClick={() => setAlert(line.id, !armed())}>
+                        <button
+                          type="button"
+                          class="dbell"
+                          classList={{ on: armed() }}
+                          aria-pressed={armed()}
+                          data-tip={`Alert when a bar closes at ${line.label}`}
+                          onClick={() => {
+                            const on = !armed();
+                            setAlert(line.id, on ? {} : null);
+                            // Asked on the click that makes an alert, as a price alert's is: the browser allows asking only then.
+                            if (on && typeof Notification !== 'undefined' && Notification.permission === 'default') void Notification.requestPermission().catch(() => {});
+                          }}
+                        >
                           <Icon name="alarm" size={14} />
                         </button>
                       </Show>
                     </div>
                   </div>
+                  {/* What a price alert's form asks, for the alert of this level. */}
+                  <Show when={alert()}>
+                    {(a) => (
+                      <div class="dalert" role="group" aria-label={`${line.label} alert`}>
+                        <label class="drow">
+                          <span class="dlabel">Message</span>
+                          <span class="dctl">
+                            <input class="dinput" placeholder="Optional" maxLength={MAX_MESSAGE} value={a().message ?? ''} onInput={(e) => patch({ message: e.currentTarget.value })} />
+                          </span>
+                        </label>
+                        <label class="drow">
+                          <span class="dlabel">Sound</span>
+                          <span class="dctl">
+                            <select class="dinput" aria-label={`${line.label} alert sound`} value={a().sound ?? SOUNDS[0]!.id} onChange={(e) => (patch({ sound: e.currentTarget.value }), playSound(e.currentTarget.value))}>
+                              <option value="none">None</option>
+                              <For each={SOUNDS}>{(s) => <option value={s.id}>{s.label}</option>}</For>
+                            </select>
+                            <button type="button" class="dbtn icon" disabled={a().sound === 'none'} data-tip="Play the sound" aria-label="Play the sound" onClick={() => playSound(a().sound)}>
+                              ▶
+                            </button>
+                          </span>
+                        </label>
+                        <label class="drow">
+                          <span class="dlabel">Play for</span>
+                          <span class="dctl">
+                            <select class="dinput" disabled={a().sound === 'none'} value={a().soundSecs ?? 0} onChange={(e) => patch({ soundSecs: Number(e.currentTarget.value) })}>
+                              <For each={DURATIONS}>{([secs, label]) => <option value={secs}>{label}</option>}</For>
+                            </select>
+                          </span>
+                        </label>
+                        <div class="drow" role="group" aria-label={`${line.label} alert notifications`}>
+                          <span class="dlabel">Notify</span>
+                          <span class="dctl">
+                            <label class="dcheck" data-tip="A notice in the corner of the page">
+                              <input type="checkbox" checked={a().popup !== false} onChange={(e) => patch({ popup: e.currentTarget.checked })} />
+                              Pop-up
+                            </label>
+                            <label class="dcheck" data-tip="A notification from the system when this tab is out of sight. The browser asks for permission once.">
+                              <input type="checkbox" checked={a().push !== false} onChange={(e) => patch({ push: e.currentTarget.checked })} />
+                              Push notification
+                            </label>
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                  </Show>
                   <Show when={line.fill}>
                     <div class="drow">
                       <input type="checkbox" aria-label={`Band fill ${line.label}`} checked={f().on} onChange={(e) => setFill(line.id, { on: e.currentTarget.checked })} />
