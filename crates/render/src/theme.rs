@@ -50,6 +50,8 @@ pub struct Theme {
     pub tpo: Color,
     pub tpo_outside: Color,
     pub tpo_poc: Color,
+    /// The ticker and timeframe written large across the price pane, when asked for.
+    pub watermark: Color,
     pub font_px: f32,
 }
 
@@ -93,6 +95,7 @@ impl Default for Theme {
             tpo: Color::hex(0x5f9f3a),
             tpo_outside: Color::hex(0x858c86),
             tpo_poc: Color::hex(0xe6f5d3),
+            watermark: Color::hex(0x50535e).with_alpha(0x40),
             font_px: 11.0,
         }
     }
@@ -154,6 +157,7 @@ impl Theme {
             "tpo" => &mut self.tpo,
             "tpoOutside" => &mut self.tpo_outside,
             "tpoPoc" => &mut self.tpo_poc,
+            "watermark" => &mut self.watermark,
             _ => return false,
         };
         *slot = color;

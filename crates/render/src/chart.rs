@@ -402,6 +402,9 @@ pub struct Chart {
     events: Vec<Event>,
     history_asked: Option<i64>,
     message: Option<String>,
+    /// Written large across the middle of the price pane, a line under a line,
+    /// as TradingView's watermark is; empty, nothing.
+    watermark: String,
     dirty: bool,
     last_second: i64,
     /// When the liquidation feed was last drawn, for a hit that has settled or gone since.
@@ -476,6 +479,7 @@ impl Chart {
             events: Vec::new(),
             history_asked: None,
             message: None,
+            watermark: String::new(),
             dirty: true,
             last_second: 0,
             feed_at: 0,
@@ -497,8 +501,15 @@ impl Chart {
         &self.theme
     }
 
+    /// `watermarkText` is the watermark's words rather than a colour: they are
+    /// the page's to put together, and come the way the colour they are in does.
     pub fn set_theme_value(&mut self, key: &str, value: &str) -> bool {
-        let ok = self.theme.set(key, value);
+        let ok = if key == "watermarkText" {
+            self.watermark = value.to_string();
+            true
+        } else {
+            self.theme.set(key, value)
+        };
         self.dirty |= ok;
         ok
     }
@@ -1732,6 +1743,21 @@ impl Chart {
         let price = self.panes[0];
         let plot_w = price.plot.w;
         let avail = self.time_axis_top();
+
+        // ---- the watermark, as TradingView writes it: the ticker and timeframe
+        // across the middle of the price pane and the venue under them at half
+        // the size, each shrunk to the pane's width where it is wider.
+        // ponytail: words lie on the layer over the shapes, so it shows through its
+        // own opacity over the candles rather than under them; under needs glyphs drawn as shapes.
+        if !self.watermark.is_empty() {
+            let (top, sub) = self.watermark.split_once('\n').unwrap_or((&self.watermark, ""));
+            let lines = [(top, 96.0f32), (sub, 48.0)].map(|(line, size)| (line, size.min(plot_w * t.font_px / (line.len().max(1) as f32 * self.char_width))));
+            let mut y = price.plot.y + (price.plot.h - (lines[0].1 + lines[1].1) * 1.2) / 2.0;
+            for (line, size) in lines {
+                f.text(plot_w / 2.0, y + size * 0.6, line, t.watermark, Align::Center, Baseline::Middle, size, None, Some(price.plot));
+                y += size * 1.2;
+            }
+        }
 
         // ---- grid: a faint hairline at each price-axis tick, under everything else
         let grid = t.grid.with_alpha(0x40);
@@ -4634,6 +4660,34 @@ mod tests {
 
         c.set_loading(false);
         assert_eq!(c.render(1_800_000_000_000).positions.len(), bright.positions.len(), "and lifts when the candles land");
+    }
+
+    #[test]
+    fn the_watermark_is_written_across_the_price_pane_in_its_own_colour() {
+        let mut c = chart();
+        let lines = |c: &mut Chart| -> Vec<(String, f32, f32)> {
+            let color = c.theme.watermark;
+            c.render(1_800_000_000_000).texts.iter().filter(|t| t.color == color).map(|t| (t.text.clone(), t.size, t.y)).collect()
+        };
+        assert!(lines(&mut c).is_empty(), "none until asked for");
+
+        assert!(c.set_theme_value("watermarkText", "BTCUSDT, 1h\nBinance Perp") && c.set_theme_value("watermark", "#11223380"));
+        assert_eq!(c.theme.watermark, Color::hex(0x112233).with_alpha(0x80));
+        let drawn = lines(&mut c);
+        assert_eq!(drawn.iter().map(|l| (l.0.as_str(), l.1)).collect::<Vec<_>>(), [("BTCUSDT, 1h", 96.0), ("Binance Perp", 48.0)], "TradingView's sizes where there is room");
+        let plot = c.panes[0].plot;
+        let (above, below) = (drawn[0].2 - 96.0 * 0.6 - plot.y, plot.bottom() - drawn[1].2 - 48.0 * 0.6);
+        assert!((above - below).abs() < 0.01, "the two lines stand in the middle of the price pane: {above} above, {below} below");
+
+        // A narrow panel: each line as large as the pane's width lets it be.
+        c.resize(400.0, 600.0, 1.0);
+        let (width, glyph) = (c.render(1_800_000_000_000).width - c.axis_width, c.char_width / c.theme.font_px);
+        for (text, size, _) in lines(&mut c) {
+            assert!(size < 96.0 && (text.len() as f32 * glyph * size - width).abs() < 0.01 || size == 48.0, "{text} at {size} in {width}");
+        }
+
+        assert!(c.set_theme_value("watermarkText", ""));
+        assert!(lines(&mut c).is_empty(), "and gone when its words are");
     }
 
     #[test]
